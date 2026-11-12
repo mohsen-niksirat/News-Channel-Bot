@@ -99,6 +99,8 @@ export const posts = table('posts', {
   aiSummary:          text('ai_summary'),
   formattedHtml:      text('formatted_html'),
   imageUrl:           text('image_url'),
+  mediaUrls:          text('media_urls'),          // JSON array of photo URLs for multi-photo albums
+  videoUrl:           text('video_url'),           // Direct URL to short video (.mp4)
   category:           text('category'),
   importance:         integer('importance'),
   status:             text('status').default('draft'), // 'draft' | 'published' | 'rejected'

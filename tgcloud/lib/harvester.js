@@ -34,6 +34,51 @@ export function isValidNewsImageUrl(url) {
 }
 
 /**
+ * Validates that a video URL is a genuine news/short video (.mp4 / .webm / .mov),
+ * strictly rejecting animated stickers (.tgs), tiny emojis, and invalid URLs.
+ */
+export function isValidNewsVideoUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  const clean = url.trim();
+  if (clean.length < 15) return false;
+  const lower = clean.toLowerCase();
+
+  if (lower.includes('/emoji/') || lower.includes('sticker') || lower.includes('.tgs') || lower.includes('user_photo') || lower.includes('avatar')) {
+    return false;
+  }
+
+  if (
+    lower.includes('.mp4') ||
+    lower.includes('.webm') ||
+    lower.includes('.mov') ||
+    lower.includes('telesco.pe/file/') ||
+    lower.includes('video')
+  ) {
+    return /^https?:\/\//i.test(clean);
+  }
+
+  return false;
+}
+
+/**
+ * Normalizes a harvested media URL (unwraps Google Translate proxy and protocol-relative URLs)
+ */
+export function cleanMediaUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  let cleaned = rawUrl.replace(/&amp;/g, '&').trim();
+  if (cleaned.startsWith('//')) {
+    cleaned = 'https:' + cleaned;
+  }
+  if (cleaned.includes('googleusercontent.com') || cleaned.includes('translate.google')) {
+    const uMatch = cleaned.match(/[?&]u=([^&]+)/);
+    if (uMatch) {
+      try { cleaned = decodeURIComponent(uMatch[1]); } catch {}
+    }
+  }
+  return cleaned;
+}
+
+/**
  * Pure JS fast 64-bit hash (no WebCrypto / no crypto.subtle dependency)
  */
 export function hashString(str) {
@@ -92,14 +137,25 @@ export function parseJinaTelegramMarkdown(md, cleanHandle) {
     const nextIdx = matches[i + 1] ? matches[i + 1].index : md.length;
     const chunk = md.substring(cur.index, nextIdx);
 
-    // Image URL extraction (checks nearby text, strictly rejecting emojis/avatars)
+    // Image & Video URL extraction (supports multi-photo albums & short videos)
     const preText = md.substring(Math.max(0, cur.index - 350), cur.index);
-    let imageUrl = null;
-    const allImgMatches = Array.from((preText + chunk).matchAll(/!\[.*?\]\((https:\/\/[^\)]+\.(?:jpg|jpeg|png|webp)[^\)]*)\)/gi));
+    const combinedScope = preText + chunk;
+    const imageUrls = [];
+    const allImgMatches = Array.from(combinedScope.matchAll(/!\[.*?\]\((https:\/\/[^\)]+\.(?:jpg|jpeg|png|webp)[^\)]*)\)/gi));
     for (const match of allImgMatches) {
-      if (isValidNewsImageUrl(match[1])) {
-        imageUrl = match[1];
-        break;
+      const cleaned = cleanMediaUrl(match[1]);
+      if (cleaned && isValidNewsImageUrl(cleaned) && !imageUrls.includes(cleaned)) {
+        imageUrls.push(cleaned);
+      }
+    }
+    const imageUrl = imageUrls[0] || null;
+
+    let videoUrl = null;
+    const vidMatch = combinedScope.match(/(https?:\/\/[^\s"'<>)]+\.mp4[^\s"'<>)]*)/i);
+    if (vidMatch) {
+      const cleanedVid = cleanMediaUrl(vidMatch[1]);
+      if (cleanedVid && isValidNewsVideoUrl(cleanedVid)) {
+        videoUrl = cleanedVid;
       }
     }
 
@@ -129,6 +185,8 @@ export function parseJinaTelegramMarkdown(md, cleanHandle) {
       title,
       content: plain,
       imageUrl,
+      imageUrls,
+      videoUrl,
       hash,
     });
   }
@@ -166,28 +224,48 @@ export function parseTelegramWebHtml(html, cleanHandle) {
     const plain = cleanText(rawContent);
     if (!plain || plain.length < 20) continue;
 
-    let imageUrl = null;
-    // Extract strictly from dedicated Telegram message media wrappers (reject avatars, site icons, and custom emojis)
-    const photoWrapMatch = chunk.match(/class="[^"]*tgme_widget_message_photo_wrap[^"]*"[^>]*style="[^"]*background-image:\s*url\(['"]?([^'")]+)['"]?\)/i) ||
-                           chunk.match(/style="[^"]*background-image:\s*url\(['"]?([^'")]+)['"]?\)[^"]*class="[^"]*tgme_widget_message_photo_wrap/i);
-    const videoPosterMatch = chunk.match(/<video[^>]+poster=["']([^"']+)["']/i);
+    const imageUrls = [];
+    // Extract ALL photos from Telegram message media wrappers (supports multi-photo albums up to 10 photos)
+    const photoRegex1 = /class="[^"]*tgme_widget_message_photo_wrap[^"]*"[^>]*style="[^"]*background-image:\s*url\(['"]?([^'")]+)['"]?\)/gi;
+    const photoRegex2 = /style="[^"]*background-image:\s*url\(['"]?([^'")]+)['"]?\)[^"]*class="[^"]*tgme_widget_message_photo_wrap/gi;
+
+    let pm;
+    while ((pm = photoRegex1.exec(chunk)) !== null) {
+      const cleaned = cleanMediaUrl(pm[1]);
+      if (cleaned && isValidNewsImageUrl(cleaned) && !imageUrls.includes(cleaned)) {
+        imageUrls.push(cleaned);
+      }
+    }
+    while ((pm = photoRegex2.exec(chunk)) !== null) {
+      const cleaned = cleanMediaUrl(pm[1]);
+      if (cleaned && isValidNewsImageUrl(cleaned) && !imageUrls.includes(cleaned)) {
+        imageUrls.push(cleaned);
+      }
+    }
+
+    const videoPosterMatch = chunk.match(/<video[^>]+poster=["']([^"']+)["']/i) ||
+                             chunk.match(/class="[^"]*tgme_widget_message_video_thumb[^"]*"[^>]*style="[^"]*background-image:\s*url\(['"]?([^'")]+)['"]?\)/i);
     const linkPreviewMatch = chunk.match(/class="[^"]*link_preview_image[^"]*"[^>]*style="[^"]*background-image:\s*url\(['"]?([^'")]+)['"]?\)/i);
 
-    const candidateImg = photoWrapMatch?.[1] || videoPosterMatch?.[1] || linkPreviewMatch?.[1] || null;
+    if (imageUrls.length === 0) {
+      const fallbackImg = cleanMediaUrl(videoPosterMatch?.[1] || linkPreviewMatch?.[1] || null);
+      if (fallbackImg && isValidNewsImageUrl(fallbackImg)) {
+        imageUrls.push(fallbackImg);
+      }
+    }
 
-    if (candidateImg) {
-      let cleaned = candidateImg.trim();
-      if (cleaned.startsWith('//')) {
-        cleaned = 'https:' + cleaned;
-      }
-      if (cleaned.includes('googleusercontent.com') || cleaned.includes('translate.google')) {
-        const uMatch = cleaned.match(/[?&]u=([^&]+)/);
-        if (uMatch) {
-          try { cleaned = decodeURIComponent(uMatch[1]); } catch {}
+    const imageUrl = imageUrls[0] || null;
+
+    // Extract short video (<video src="...">) if not a sticker/GIF emoji
+    let videoUrl = null;
+    const isRoundOrSticker = /tgme_widget_message_roundvideo|tgme_widget_message_sticker/i.test(chunk);
+    if (!isRoundOrSticker) {
+      const videoSrcMatch = chunk.match(/<video[^>]+src=["']([^"']+)["']/i);
+      if (videoSrcMatch && videoSrcMatch[1]) {
+        const cleanedVid = cleanMediaUrl(videoSrcMatch[1]);
+        if (cleanedVid && isValidNewsVideoUrl(cleanedVid)) {
+          videoUrl = cleanedVid;
         }
-      }
-      if (isValidNewsImageUrl(cleaned)) {
-        imageUrl = cleaned;
       }
     }
 
@@ -203,6 +281,8 @@ export function parseTelegramWebHtml(html, cleanHandle) {
       title: plain.slice(0, 75).split('\n')[0],
       content: plain,
       imageUrl,
+      imageUrls,
+      videoUrl,
       date: dateStr,
       hash,
     });
@@ -216,27 +296,7 @@ export function parseTelegramWebHtml(html, cleanHandle) {
 export async function harvestTelegramChannel(channelHandle, maxPosts = 2, customCache = globalJinaCache) {
   const cleanHandle = channelHandle.replace(/^@/, '').replace(/^(?:https?:\/\/)?(?:t\.me|telegram\.me)\/(?:s\/)?/i, '').trim();
 
-  // Method 1: Jina Reader Proxy (Bypasses Telegram Serverless egress restrictions on t.me)
-  try {
-    const jinaUrl = `https://r.jina.ai/https://t.me/s/${cleanHandle}`;
-    const text = await cachedFetchText(jinaUrl, {
-      headers: {
-        'Accept': 'text/plain',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) NewsStudio/1.0',
-      },
-    }, fetch, customCache);
-
-    if (text) {
-      const items = parseJinaTelegramMarkdown(text, cleanHandle);
-      if (items.length > 0) {
-        return items.slice(-maxPosts);
-      }
-    }
-  } catch (jinaErr) {
-    console.warn(`Jina proxy harvest failed for @${cleanHandle}:`, jinaErr.message);
-  }
-
-  // Method 2: Google Translate Proxy (Fallback)
+  // Method 1: Google Translate HTML Proxy (Fast ~400ms, preserves full HTML for multi-photo albums & video tags)
   try {
     const gUrl = `https://translate.google.com/translate?sl=auto&tl=fa&u=https://t.me/s/${cleanHandle}`;
     const gHtml = await cachedFetchText(gUrl, {
@@ -254,6 +314,26 @@ export async function harvestTelegramChannel(channelHandle, maxPosts = 2, custom
     }
   } catch (gErr) {
     console.warn(`Google proxy harvest failed for @${cleanHandle}:`, gErr.message);
+  }
+
+  // Method 2: Jina Reader Proxy (Fallback for markdown extraction)
+  try {
+    const jinaUrl = `https://r.jina.ai/https://t.me/s/${cleanHandle}`;
+    const text = await cachedFetchText(jinaUrl, {
+      headers: {
+        'Accept': 'text/plain',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) NewsStudio/1.0',
+      },
+    }, fetch, customCache);
+
+    if (text) {
+      const items = parseJinaTelegramMarkdown(text, cleanHandle);
+      if (items.length > 0) {
+        return items.slice(-maxPosts);
+      }
+    }
+  } catch (jinaErr) {
+    console.warn(`Jina proxy harvest failed for @${cleanHandle}:`, jinaErr.message);
   }
 
   // Method 3: Direct t.me/s web preview (Fallback for non-serverless environments)
@@ -311,46 +391,73 @@ export async function harvestRssFeed(feedUrl, sourceName = 'RSS', maxItems = 2) 
 
       if (!title || !link) continue;
 
-      let imageUrl = null;
-      // 1. <enclosure>
-      const encMatch = chunk.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*>/i);
-      if (encMatch && (encMatch[0].includes('image') || /\.(?:jpg|jpeg|png|webp)/i.test(encMatch[1]))) {
-        imageUrl = encMatch[1];
+      const imageUrls = [];
+      let videoUrl = null;
+
+      const addCandidateImage = (raw) => {
+        const cleaned = cleanMediaUrl(raw);
+        if (cleaned && isValidNewsImageUrl(cleaned) && !imageUrls.includes(cleaned) && imageUrls.length < 6) {
+          imageUrls.push(cleaned);
+        }
+      };
+
+      // 1. <enclosure> (image or video/mp4)
+      const encRegex = /<enclosure[^>]+url=["']([^"']+)["'][^>]*>/gi;
+      let em;
+      while ((em = encRegex.exec(chunk)) !== null) {
+        const tag = em[0].toLowerCase();
+        const url = em[1];
+        if (tag.includes('video') || /\.mp4(\?|$)/i.test(url)) {
+          const cleanedVid = cleanMediaUrl(url);
+          if (cleanedVid && isValidNewsVideoUrl(cleanedVid) && !videoUrl) {
+            videoUrl = cleanedVid;
+          }
+        } else if (tag.includes('image') || /\.(?:jpg|jpeg|png|webp)/i.test(url)) {
+          addCandidateImage(url);
+        }
       }
 
-      // 2. <media:content>
-      if (!imageUrl) {
-        const mediaMatch = chunk.match(/<media:content[^>]+url=["']([^"']+)["'][^>]*>/i);
-        if (mediaMatch && (mediaMatch[0].includes('image') || /\.(?:jpg|jpeg|png|webp)/i.test(mediaMatch[1]))) {
-          imageUrl = mediaMatch[1];
+      // 2. <media:content> (image or video)
+      const mediaRegex = /<media:content[^>]+url=["']([^"']+)["'][^>]*>/gi;
+      let mm;
+      while ((mm = mediaRegex.exec(chunk)) !== null) {
+        const tag = mm[0].toLowerCase();
+        const url = mm[1];
+        if (tag.includes('video') || /\.mp4(\?|$)/i.test(url)) {
+          const cleanedVid = cleanMediaUrl(url);
+          if (cleanedVid && isValidNewsVideoUrl(cleanedVid) && !videoUrl) {
+            videoUrl = cleanedVid;
+          }
+        } else if (tag.includes('image') || /\.(?:jpg|jpeg|png|webp)/i.test(url)) {
+          addCandidateImage(url);
         }
       }
 
       // 3. <media:thumbnail>
-      if (!imageUrl) {
-        const thumbMatch = chunk.match(/<media:thumbnail[^>]+url=["']([^"']+)["'][^>]*>/i);
-        if (thumbMatch) {
-          imageUrl = thumbMatch[1];
+      const thumbRegex = /<media:thumbnail[^>]+url=["']([^"']+)["'][^>]*>/gi;
+      let tm;
+      while ((tm = thumbRegex.exec(chunk)) !== null) {
+        addCandidateImage(tm[1]);
+      }
+
+      // 4. <img> and <video> tags in description or content:encoded
+      const imgRegex = /<img[^>]+src=["'](https?:\/\/[^"']+\.(?:jpg|jpeg|png|webp)[^"']*)["']/gi;
+      let im;
+      while ((im = imgRegex.exec(chunk)) !== null) {
+        addCandidateImage(im[1]);
+      }
+
+      if (!videoUrl) {
+        const vidTagMatch = chunk.match(/<(?:video|source)[^>]+src=["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i);
+        if (vidTagMatch && vidTagMatch[1]) {
+          const cleanedVid = cleanMediaUrl(vidTagMatch[1]);
+          if (cleanedVid && isValidNewsVideoUrl(cleanedVid)) {
+            videoUrl = cleanedVid;
+          }
         }
       }
 
-      // 4. <img> tag in description or content:encoded
-      if (!imageUrl) {
-        const imgMatch = chunk.match(/<img[^>]+src=["'](https?:\/\/[^"']+\.(?:jpg|jpeg|png|webp)[^"']*)["']/i);
-        if (imgMatch) {
-          imageUrl = imgMatch[1];
-        }
-      }
-
-      // 5. Clean & validate image URL
-      if (imageUrl) {
-        imageUrl = imageUrl.replace(/&amp;/g, '&').trim();
-        if (imageUrl.startsWith('//')) imageUrl = 'https:' + imageUrl;
-        if (!isValidNewsImageUrl(imageUrl)) {
-          imageUrl = null;
-        }
-      }
-
+      const imageUrl = imageUrls[0] || null;
       const hash = hashString(`${link}_${title}`);
 
       items.push({
@@ -360,6 +467,8 @@ export async function harvestRssFeed(feedUrl, sourceName = 'RSS', maxItems = 2) 
         title,
         content: desc || title,
         imageUrl,
+        imageUrls,
+        videoUrl,
         hash,
       });
     }
@@ -371,11 +480,11 @@ export async function harvestRssFeed(feedUrl, sourceName = 'RSS', maxItems = 2) 
 }
 
 /**
- * Extracts OpenGraph image (og:image) from a news article URL.
- * Used when RSS feeds omit <enclosure> or media tags (e.g. TechCrunch, WordPress).
+ * Extracts OpenGraph & article media (multiple images + short video) from a news article URL.
  */
-export async function extractArticleOgImage(articleUrl, customCache = globalJinaCache) {
-  if (!articleUrl || typeof articleUrl !== 'string' || !articleUrl.startsWith('http')) return null;
+export async function extractArticleMedia(articleUrl, customCache = globalJinaCache) {
+  const result = { imageUrl: null, imageUrls: [], videoUrl: null };
+  if (!articleUrl || typeof articleUrl !== 'string' || !articleUrl.startsWith('http')) return result;
   try {
     const html = await cachedFetchText(articleUrl, {
       headers: {
@@ -384,21 +493,57 @@ export async function extractArticleOgImage(articleUrl, customCache = globalJina
       },
     }, fetch, customCache).catch(() => null);
 
-    if (!html || typeof html !== 'string') return null;
+    if (!html || typeof html !== 'string') return result;
 
-    const m = html.match(/property=["']og:image["']\s+content=["']([^"']+)["']/i) ||
-              html.match(/content=["']([^"']+)["']\s+property=["']og:image["']/i) ||
-              html.match(/name=["']twitter:image["']\s+content=["']([^"']+)["']/i);
+    const addImage = (raw) => {
+      const cleaned = cleanMediaUrl(raw);
+      if (cleaned && isValidNewsImageUrl(cleaned) && !result.imageUrls.includes(cleaned) && result.imageUrls.length < 5) {
+        result.imageUrls.push(cleaned);
+      }
+    };
 
-    if (m && m[1]) {
-      let imgUrl = m[1].replace(/&amp;/g, '&').trim();
-      if (imgUrl.startsWith('//')) imgUrl = 'https:' + imgUrl;
-      if (isValidNewsImageUrl(imgUrl)) {
-        return imgUrl;
+    const ogImgMatches = [
+      ...Array.from(html.matchAll(/property=["']og:image["']\s+content=["']([^"']+)["']/gi)),
+      ...Array.from(html.matchAll(/content=["']([^"']+)["']\s+property=["']og:image["']/gi)),
+      ...Array.from(html.matchAll(/name=["']twitter:image["']\s+content=["']([^"']+)["']/gi)),
+    ];
+    for (const m of ogImgMatches) {
+      if (m[1]) addImage(m[1]);
+    }
+
+    // Also look for article body high-res images if fewer than 3 images found
+    const articleScopeMatch = html.match(/<article[\s\S]*?<\/article>/i) || html.match(/<main[\s\S]*?<\/main>/i);
+    if (articleScopeMatch) {
+      const bodyImgs = Array.from(articleScopeMatch[0].matchAll(/<img[^>]+src=["'](https?:\/\/[^"']+\.(?:jpg|jpeg|png|webp)[^"']*)["']/gi));
+      for (const im of bodyImgs) {
+        if (im[1] && !/avatar|author|logo|icon|gravatar|150x150|100x100|thumbnail/i.test(im[1])) {
+          addImage(im[1]);
+        }
       }
     }
+
+    // Check for og:video or direct mp4 in article
+    const ogVidMatch = html.match(/property=["']og:video(?::secure_url|:url)?["']\s+content=["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i) ||
+                       html.match(/<(?:video|source)[^>]+src=["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i);
+    if (ogVidMatch && ogVidMatch[1]) {
+      const cleanedVid = cleanMediaUrl(ogVidMatch[1]);
+      if (cleanedVid && isValidNewsVideoUrl(cleanedVid)) {
+        result.videoUrl = cleanedVid;
+      }
+    }
+
+    result.imageUrl = result.imageUrls[0] || null;
   } catch (err) {
-    console.warn(`Failed to extract og:image from ${articleUrl}:`, err.message);
+    console.warn(`Failed to extract article media from ${articleUrl}:`, err.message);
   }
-  return null;
+  return result;
+}
+
+/**
+ * Extracts OpenGraph image (og:image) from a news article URL.
+ * Used when RSS feeds omit <enclosure> or media tags (e.g. TechCrunch, WordPress).
+ */
+export async function extractArticleOgImage(articleUrl, customCache = globalJinaCache) {
+  const media = await extractArticleMedia(articleUrl, customCache);
+  return media.imageUrl;
 }

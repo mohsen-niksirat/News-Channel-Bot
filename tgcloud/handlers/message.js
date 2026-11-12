@@ -447,6 +447,8 @@ export default async function (message) {
       chatId: chat.id,
       postHtml: cardText,
       imageUrl: post.imageUrl,
+      mediaUrls: post.mediaUrls,
+      videoUrl: post.videoUrl,
       buttons: reviewPostKeyboard(post.id, post.sourceUrl, 0, total),
     });
     return;

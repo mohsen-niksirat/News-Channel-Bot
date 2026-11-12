@@ -12,8 +12,19 @@ export const DEFAULT_SOURCE_CATEGORIES = JSON.stringify([
 export const DEFAULT_GLOBAL_SOURCES = [
   { name: 'Zoomit', type: 'rss', urlOrHandle: 'https://zoomit.ir/feed/', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
   { name: 'TechCrunch', type: 'rss', urlOrHandle: 'https://techcrunch.com/feed/', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'TechCrunch AI', type: 'rss', urlOrHandle: 'https://techcrunch.com/category/artificial-intelligence/feed/', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
   { name: 'The Verge', type: 'rss', urlOrHandle: 'https://www.theverge.com/rss/index.xml', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'OpenAI News', type: 'rss', urlOrHandle: 'https://openai.com/news/rss.xml', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Google AI Blog', type: 'rss', urlOrHandle: 'https://blog.google/technology/ai/rss/', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Hugging Face Blog', type: 'rss', urlOrHandle: 'https://huggingface.co/blog/feed.xml', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'MarkTechPost (AI Models)', type: 'rss', urlOrHandle: 'https://www.marktechpost.com/feed/', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'The Decoder (AI)', type: 'rss', urlOrHandle: 'https://the-decoder.com/feed/', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'VentureBeat AI', type: 'rss', urlOrHandle: 'https://venturebeat.com/category/ai/feed/', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'MIT Technology Review (AI)', type: 'rss', urlOrHandle: 'https://www.technologyreview.com/topic/artificial-intelligence/feed', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Ars Technica', type: 'rss', urlOrHandle: 'https://feeds.arstechnica.com/arstechnica/index', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
   { name: 'GadgetNews', type: 'rss', urlOrHandle: 'https://gadgetnews.net/feed/', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: '@AiNewsChannel', type: 'telegram', urlOrHandle: '@AiNewsChannel', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: '@rss_ai_ir', type: 'telegram', urlOrHandle: '@rss_ai_ir', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
 ];
 
 export async function getOrCreateUser(tgUser) {
@@ -135,6 +146,12 @@ export async function updateSourceCategories(sourceId, categories) {
   const jsonStr = typeof categories === 'string' ? categories : JSON.stringify(categories);
   await db.update(sources).set({ categories: jsonStr }).where(eq(sources.id, sourceId)).run();
   return getSourceById(sourceId);
+}
+
+export async function updateSourceLastScanned(sourceId, timestamp = null) {
+  if (!sourceId) return;
+  const ts = timestamp || Math.floor(Date.now() / 1000);
+  await db.update(sources).set({ lastScannedAt: ts }).where(eq(sources.id, sourceId)).run().catch(() => {});
 }
 
 export async function updateUserScheduleWindows(tgId, scheduleWindows) {
@@ -428,9 +445,18 @@ export async function saveDraftPost({
   aiSummary,
   formattedHtml,
   imageUrl,
+  imageUrls = null,
+  mediaUrls = null,
+  videoUrl = null,
   category = 'tech',
   importance = null,
 }) {
+  let serializedMedia = mediaUrls;
+  if (!serializedMedia && Array.isArray(imageUrls) && imageUrls.length > 0) {
+    serializedMedia = JSON.stringify(imageUrls);
+  } else if (Array.isArray(serializedMedia)) {
+    serializedMedia = JSON.stringify(serializedMedia);
+  }
   const [created] = await db
     .insert(posts)
     .values({
@@ -443,6 +469,8 @@ export async function saveDraftPost({
       aiSummary,
       formattedHtml,
       imageUrl,
+      mediaUrls: serializedMedia || null,
+      videoUrl: videoUrl || null,
       category,
       importance,
       status: 'draft',

@@ -160,3 +160,70 @@ test('generateNewsRewrite: fails over to next key when first key encounters 429'
   const k2 = await db.select().from(aiKeys).where((r) => r.id === 102).get();
   assert.equal(k2.status, 'active');
 });
+
+test('getNextAvailableKey & generateNewsRewrite: never reactivates dead keys (401) and fails over immediately to next provider', async () => {
+  resetMockDb();
+
+  await db.insert(users).values({
+    id: 10,
+    tgId: 400,
+    name: 'DeadKeyTester',
+  }).run();
+
+  // Insert a dead key for custom provider c_123
+  await db.insert(aiKeys).values({
+    id: 201,
+    userId: 400,
+    provider: 'c_123',
+    apiKey: 'dead_custom_key',
+    baseUrl: 'https://api.dead.com/v1',
+    status: 'dead',
+    sortOrder: 1,
+  }).run();
+
+  // Verify getNextAvailableKey returns null for dead provider
+  const nextCustom = await getNextAvailableKey('c_123', 400, 'fallback');
+  assert.equal(nextCustom, null, 'Dead key must NEVER be reactivated by fallback step');
+
+  // Insert an active key for gemini
+  await db.insert(aiKeys).values({
+    id: 202,
+    userId: 400,
+    provider: 'gemini',
+    apiKey: 'working_gemini_key',
+    status: 'active',
+    sortOrder: 2,
+  }).run();
+
+  let deadKeyCalled = 0;
+  setMockFetch(async (url, opts) => {
+    const authHeader = opts?.headers?.Authorization || '';
+    if (authHeader.includes('dead_custom_key')) {
+      deadKeyCalled++;
+      return { ok: false, status: 401, async text() { return 'Invalid API Key'; } };
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          choices: [{ message: { content: '{"title":"خبر موفق با جمینای","summary":"خلاصه خبر"}' } }],
+          usage: { prompt_tokens: 50, completion_tokens: 30, total_tokens: 80 },
+        };
+      },
+    };
+  });
+
+  const res = await generateNewsRewrite({
+    systemPrompt: 'System',
+    userPrompt: 'User',
+    preferredProvider: 'c_123',
+    userId: 400,
+  });
+
+  setMockFetch(null);
+
+  assert.equal(deadKeyCalled, 0, 'Dead key must not be called at all');
+  assert.equal(res.provider, 'gemini');
+  assert.equal(res.text.includes('خبر موفق با جمینای'), true);
+});

@@ -4,7 +4,7 @@
  */
 
 import { api } from 'sdk';
-import { isValidNewsImageUrl } from 'lib/harvester';
+import { isValidNewsImageUrl, isValidNewsVideoUrl } from 'lib/harvester';
 
 /**
  * Escapes characters for Telegram HTML parse mode
@@ -271,27 +271,127 @@ export function normalizeSafeImageUrl(url) {
 }
 
 /**
+ * Normalizes and validates video URLs for Telegram Bot API delivery.
+ */
+export function normalizeSafeVideoUrl(url) {
+  if (!url || typeof url !== 'string') return null;
+  let clean = url.trim();
+  if (clean.startsWith('//')) clean = 'https:' + clean;
+  if (!isValidNewsVideoUrl(clean)) return null;
+  return clean;
+}
+
+/**
+ * Parses mediaUrls (either array or JSON string) into a clean array of safe photo URLs.
+ */
+export function parseSafeMediaUrls(imageUrlsOrJson, fallbackImageUrl = null) {
+  let rawList = [];
+  if (Array.isArray(imageUrlsOrJson)) {
+    rawList = imageUrlsOrJson;
+  } else if (typeof imageUrlsOrJson === 'string' && imageUrlsOrJson.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(imageUrlsOrJson);
+      if (Array.isArray(parsed)) rawList = parsed;
+    } catch {}
+  }
+  if (fallbackImageUrl && !rawList.includes(fallbackImageUrl)) {
+    rawList = [fallbackImageUrl, ...rawList];
+  }
+  const safeList = [];
+  for (const u of rawList) {
+    const s = normalizeSafeImageUrl(u);
+    if (s && !safeList.includes(s) && safeList.length < 10) {
+      safeList.push(s);
+    }
+  }
+  return safeList;
+}
+
+/**
  * Fail-Safe publisher to channel or private chat.
- * Retries with simplified markup if Telegram rejects advanced tags.
- * Preserves interactive inline buttons across all retry attempts.
+ * Supports:
+ * 1. Short Videos (sendVideo)
+ * 2. Multi-Photo Albums (sendMediaGroup for 2..10 photos when no inline keyboard is attached)
+ * 3. Single Cover Photo (sendPhoto)
+ * 4. Rich HTML Text (sendMessage)
+ * Retries with simplified markup if Telegram rejects advanced tags, and gracefully falls back across media types.
  */
 export async function sendRichPostSafe({
   chatId,
   postHtml,
   imageUrl = null,
+  imageUrls = null,
+  mediaUrls = null,
+  videoUrl = null,
   buttons = null,
   disableWebPagePreview = true,
 }) {
-  let safeImageUrl = normalizeSafeImageUrl(imageUrl);
-  const isPhoto = Boolean(safeImageUrl);
-  const maxLen = isPhoto ? 1024 : 4090;
+  const safePhotos = parseSafeMediaUrls(imageUrls || mediaUrls, imageUrl);
+  const safeImageUrl = safePhotos[0] || normalizeSafeImageUrl(imageUrl);
+  const safeVideoUrl = normalizeSafeVideoUrl(videoUrl);
+  const isMedia = Boolean(safeVideoUrl || safeImageUrl || safePhotos.length > 0);
+  const maxLen = isMedia ? 1024 : 4090;
 
   // Safe truncation that NEVER breaks tags and always closes open tags
-  let safeContent = truncateHtmlPreservingTags(postHtml, maxLen);
+  const safeContent = truncateHtmlPreservingTags(postHtml, maxLen);
 
   // Strictly disable web link previews so images never show as preview cards
   const linkPreviewOpt = { is_disabled: true };
   let currentButtons = buttons;
+
+  // 0A. Short Video Mode (if videoUrl is available and valid)
+  if (safeVideoUrl && typeof api.sendVideo === 'function') {
+    try {
+      return await api.sendVideo({
+        chat_id: chatId,
+        video: safeVideoUrl,
+        caption: safeContent,
+        parse_mode: 'HTML',
+        supports_streaming: true,
+        reply_markup: currentButtons || undefined,
+      });
+    } catch (vidErr) {
+      console.warn(`sendRichPostSafe: sendVideo failed (${vidErr.message}), falling back to photo/text...`);
+      try {
+        const basicVidHtml = truncateHtmlPreservingTags(stripToBasicHtml(safeContent), 1024);
+        return await api.sendVideo({
+          chat_id: chatId,
+          video: safeVideoUrl,
+          caption: basicVidHtml,
+          parse_mode: 'HTML',
+          supports_streaming: true,
+          reply_markup: currentButtons || undefined,
+        });
+      } catch (vidErr2) {
+        console.warn(`sendRichPostSafe: sendVideo basic retry failed (${vidErr2.message}), falling back to photo...`);
+      }
+    }
+  }
+
+  // 0B. Multi-Photo Album Mode (2 to 10 photos, when publishing to channel without inline buttons)
+  if (!currentButtons && safePhotos.length >= 2 && typeof api.sendMediaGroup === 'function') {
+    try {
+      const mediaPayload = safePhotos.slice(0, 10).map((url, idx) => ({
+        type: 'photo',
+        media: url,
+        ...(idx === 0 ? { caption: safeContent, parse_mode: 'HTML' } : {}),
+      }));
+      const groupRes = await api.sendMediaGroup({
+        chat_id: chatId,
+        media: mediaPayload,
+      });
+      if (Array.isArray(groupRes) && groupRes[0]) {
+        return groupRes[0];
+      }
+      if (groupRes && groupRes.message_id) {
+        return groupRes;
+      }
+    } catch (albumErr) {
+      console.warn(`sendRichPostSafe: sendMediaGroup failed (${albumErr.message}), falling back to single photo...`);
+    }
+  }
+
+  const isPhoto = Boolean(safeImageUrl);
 
   // Attempt 1: Full Rich HTML
   try {
@@ -425,10 +525,10 @@ export function preparePostForPublishing({ post, user, details = null }) {
   const titlePart = title ? `🔹 <b>${escHtml(title)}</b>\n\n` : '';
 
   // 3. Middle Content Budgeting
-  // Telegram photo caption maximum limit is 1024 characters.
+  // Telegram photo/video caption maximum limit is 1024 characters.
   // We reserve budget so that title + summary + bullets + bottom is strictly <= 900 chars,
   // ensuring the footer, source link, and review queue headers never exceed 1024 chars.
-  const hasPhoto = Boolean(post?.imageUrl);
+  const hasPhoto = Boolean(post?.imageUrl || post?.videoUrl || post?.mediaUrls);
   const targetMaxLen = hasPhoto ? 900 : 3800;
   const maxMiddleBudget = targetMaxLen - titlePart.length - bottom.length - 15;
 

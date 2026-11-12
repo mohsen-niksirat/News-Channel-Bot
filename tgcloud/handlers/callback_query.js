@@ -180,7 +180,7 @@ export default async function (query) {
     const cardText = `📑 <b>پیش‌نویس [${safeIdx + 1} از ${total}]</b> - منبع: <b>${escHtml(post.sourceName)}</b>\n\n${post.formattedHtml}`;
     const kb = reviewPostKeyboard(post.id, post.sourceUrl, safeIdx, total);
 
-    if (isEdit && mId && !post.imageUrl) {
+    if (isEdit && mId && !post.imageUrl && !post.videoUrl) {
       try {
         return await api.editMessageText({
           chat_id: cId,
@@ -201,6 +201,8 @@ export default async function (query) {
       chatId: cId,
       postHtml: cardText,
       imageUrl: post.imageUrl,
+      mediaUrls: post.mediaUrls,
+      videoUrl: post.videoUrl,
       buttons: kb,
     });
   }
@@ -290,6 +292,8 @@ export default async function (query) {
       chatId: user.channelId,
       postHtml: postHtml,
       imageUrl: post.imageUrl,
+      mediaUrls: post.mediaUrls,
+      videoUrl: post.videoUrl,
       buttons: null,
       disableWebPagePreview: false,
     });

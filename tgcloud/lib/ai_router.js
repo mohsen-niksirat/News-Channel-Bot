@@ -78,9 +78,10 @@ export async function getNextAvailableKey(provider, userId, policy = 'fallback')
     }
   }
 
-  // 3. Fallback: if all keys are currently marked cooldown, reactivate the oldest key so bot never hangs
+  // 3. Fallback: if all keys are currently marked cooldown, reactivate the oldest cooldown key so bot never hangs
+  //    CRITICAL: Never reactivate keys marked 'dead' (401/403)!
   if (!keyRow) {
-    const fbConds = [eq(aiKeys.provider, provider), userCond];
+    const fbConds = [eq(aiKeys.provider, provider), eq(aiKeys.status, 'cooldown'), userCond];
 
     const fallbackKey = await db
       .select()
@@ -276,9 +277,24 @@ export async function generateNewsRewrite({
   if (!userId) {
     throw new Error('شناسه کاربر جهت استفاده از کلیدهای اختصاصی مشخص نیست');
   }
+  const u = await getUser(userId);
+  const targetId = u ? u.id : userId;
+  const userAllKeys = await db
+    .select({ provider: aiKeys.provider, status: aiKeys.status })
+    .from(aiKeys)
+    .where(or(eq(aiKeys.userId, userId), eq(aiKeys.userId, targetId)))
+    .all()
+    .catch(() => []);
+
+  const customProvsWithKeys = [...new Set(
+    (userAllKeys || [])
+      .filter((k) => k.provider && k.provider.startsWith('c_') && k.status !== 'dead')
+      .map((k) => k.provider)
+  )];
+
   const providerChain = [
     preferredProvider,
-    ...['gemini', 'groq', 'deepseek', 'openai', 'openrouter'].filter((p) => p !== preferredProvider),
+    ...['gemini', 'groq', 'deepseek', 'openai', 'openrouter', ...customProvsWithKeys].filter((p, idx, arr) => p !== preferredProvider && arr.indexOf(p) === idx),
   ];
 
   let lastError = null;

@@ -41,6 +41,18 @@ export const api = {
     sentMessages.push({ action: 'sendPhoto', ...args });
     return { message_id: Math.floor(Math.random() * 10000) + 1, ...args };
   },
+  sendVideo: async (args) => {
+    sentMessages.push({ action: 'sendVideo', ...args });
+    return { message_id: Math.floor(Math.random() * 10000) + 1, ...args };
+  },
+  sendMediaGroup: async (args) => {
+    sentMessages.push({ action: 'sendMediaGroup', ...args });
+    return (args.media || []).map((m, idx) => ({ message_id: Math.floor(Math.random() * 10000) + 1 + idx, ...m }));
+  },
+  deleteMessage: async (args) => {
+    sentMessages.push({ action: 'deleteMessage', ...args });
+    return { ok: true };
+  },
   editMessageText: async (args) => {
     sentMessages.push({ action: 'editMessageText', ...args });
     return { message_id: args.message_id };

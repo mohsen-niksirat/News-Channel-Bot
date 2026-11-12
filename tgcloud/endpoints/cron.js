@@ -1,12 +1,34 @@
 import { api, db } from 'sdk';
+import { eq } from 'sdk/db';
 import { users } from 'schema';
 import { runScanForUser } from 'lib/scanner';
 import { isInsideScheduleWindow, isQuietNightHours, parseScheduleWindows } from 'lib/schedule';
 import { shouldPublishDailyDigestNow, sendDailyDigestForUser, hasDailyDigestPublishedToday } from 'lib/digest';
 import { runNightlyKeyHealthCheck } from 'lib/health_check';
+import { getDraftPosts, markPostPublished, getUserSources, addSource, updateUser, DEFAULT_GLOBAL_SOURCES } from 'lib/db';
+import { sendRichPostSafe, preparePostForPublishing } from 'lib/rich_post';
 
 export default async function (input, ctx) {
   console.log('cron: started with input', JSON.stringify(input));
+  if (input?.mode === 'seed_ai_sources') {
+    const targetUserId = input?.userId ? parseInt(input.userId, 10) : 65807806;
+    const existing = await getUserSources(targetUserId);
+    const existingUrls = new Set(existing.map((s) => (s.urlOrHandle || '').toLowerCase().trim()));
+    const added = [];
+    for (const s of DEFAULT_GLOBAL_SOURCES) {
+      if (!existingUrls.has(s.urlOrHandle.toLowerCase().trim())) {
+        const created = await addSource(targetUserId, s);
+        added.push(created.name);
+      }
+    }
+    if (input?.fixProvider) {
+      await updateUser(targetUserId, {
+        preferredAiProvider: 'gemini',
+        preferredModel: 'gemini-3.1-flash-lite',
+      });
+    }
+    return { ok: true, mode: 'seed_ai_sources', addedCount: added.length, added };
+  }
   if (input?.mode === 'nightly_health' || input?.mode === 'health_check') {
     const targetUserId = input?.userId ? parseInt(input.userId, 10) : null;
     const allUsers = await db.select().from(users).all();
@@ -82,8 +104,35 @@ export default async function (input, ctx) {
       const draftOnly = !insideWindow || isQuiet;
 
       try {
-        console.log(`cron: calling runScanForUser for ${u.tgId} (insideWindow=${insideWindow}, isQuiet=${isQuiet}, draftOnly=${draftOnly})`);
-        await runScanForUser(u.tgId, null, { draftOnly, maxSources: 3, maxItems: 2 });
+        // 1. If autoPublish is active and we are inside daytime/schedule window, flush up to 2 pending overnight drafts first
+        let flushedDrafts = 0;
+        if (u.autoPublish && u.channelId && !draftOnly) {
+          const pendingDrafts = await getDraftPosts(u.tgId, 5);
+          for (const draft of pendingDrafts.slice(0, 2)) {
+            try {
+              const postHtml = draft.formattedHtml || preparePostForPublishing({ post: draft, user: u });
+              const sent = await sendRichPostSafe({
+                chatId: u.channelId,
+                postHtml,
+                imageUrl: draft.imageUrl,
+                mediaUrls: draft.mediaUrls,
+                videoUrl: draft.videoUrl,
+                buttons: null,
+                disableWebPagePreview: true,
+              });
+              if (sent && sent.message_id) {
+                await markPostPublished(draft.id, sent.message_id);
+                flushedDrafts++;
+              }
+            } catch (flErr) {
+              console.warn(`cron: failed to flush draft #${draft.id}:`, flErr.message);
+            }
+          }
+        }
+
+        // 2. Scan least-recently scanned sources in round-robin order
+        console.log(`cron: calling runScanForUser for ${u.tgId} (insideWindow=${insideWindow}, isQuiet=${isQuiet}, draftOnly=${draftOnly}, flushedDrafts=${flushedDrafts})`);
+        await runScanForUser(u.tgId, null, { draftOnly, maxSources: 4, maxItems: 2 });
         console.log('cron: finished runScanForUser for', u.tgId);
         results.push({
           tgId: u.tgId,
@@ -92,6 +141,7 @@ export default async function (input, ctx) {
           insideWindow,
           isQuiet,
           draftOnly,
+          flushedDrafts,
           status: 'scanned',
         });
       } catch (err) {

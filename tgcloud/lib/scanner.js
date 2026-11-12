@@ -14,12 +14,14 @@ import { api } from 'sdk';
 import {
   getUser,
   getUserSources,
+  updateSourceLastScanned,
   getAiKeys,
   isPostAlreadyHarvested,
   saveDraftPost,
+  getDraftPosts,
   markPostPublished,
 } from 'lib/db';
-import { harvestTelegramChannel, harvestRssFeed, extractArticleOgImage } from 'lib/harvester';
+import { harvestTelegramChannel, harvestRssFeed, extractArticleMedia } from 'lib/harvester';
 import { generateNewsRewrite } from 'lib/ai_router';
 import { buildEditorialPost, buildBulletinPost, buildPostButtons, sendRichPostSafe, preparePostForPublishing, escHtml } from 'lib/rich_post';
 import { mainMenuKeyboard, reviewPostKeyboard } from 'lib/keyboards';
@@ -87,10 +89,12 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   const sourcesList = await getUserSources(userId);
   const activeSources = sourcesList.filter((s) => s.enabled);
 
+  // Sort by least-recently scanned first (Round-Robin across cron runs) so no source is ever starved!
+  const sortByStaleness = (a, b) => (a.lastScannedAt || 0) - (b.lastScannedAt || 0) || (a.id - b.id);
+  const tgSources = activeSources.filter((s) => s.type === 'telegram').sort(sortByStaleness);
+  const rssSources = activeSources.filter((s) => s.type === 'rss').sort(sortByStaleness);
+
   // Balanced Interleaving: Alternate between Telegram channels and RSS sources
-  // so Telegram sources get equal priority and are never starved!
-  const tgSources = activeSources.filter((s) => s.type === 'telegram');
-  const rssSources = activeSources.filter((s) => s.type === 'rss');
   const balancedSources = [];
   const maxLen = Math.max(tgSources.length, rssSources.length);
   for (let i = 0; i < maxLen; i++) {
@@ -100,13 +104,15 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
 
   // Fetch sources in parallel (bounded concurrency) to stay well under cloud execution timeout
   const sourcesToScan = balancedSources.slice(0, maxSourcesLimit);
+  const nowSec = Math.floor(Date.now() / 1000);
   const harvestPromises = sourcesToScan.map(async (src) => {
     try {
+      await updateSourceLastScanned(src.id, nowSec);
       let harvested = [];
       if (src.type === 'rss') {
         harvested = await harvestRssFeed(src.urlOrHandle, src.name, 3);
       } else {
-        harvested = await harvestTelegramChannel(src.urlOrHandle, 2);
+        harvested = await harvestTelegramChannel(src.urlOrHandle, 3);
       }
       return { src, items: Array.isArray(harvested) ? harvested : [] };
     } catch (err) {
@@ -133,20 +139,71 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
     }
   }
 
-  // For candidate items without images (e.g. RSS articles like TechCrunch), extract high-res og:image in parallel
-  const ogPromises = candidateItems
-    .filter((item) => !item.imageUrl && item.url && !item.url.includes('t.me'))
+  // For RSS articles with fewer than 2 images or no video, extract article media (multi-photo + og:video) in parallel
+  const mediaPromises = candidateItems
+    .filter((item) => (!item.imageUrls || item.imageUrls.length < 2) && !item.videoUrl && item.url && !item.url.includes('t.me'))
     .map(async (item) => {
       try {
-        const ogImg = await extractArticleOgImage(item.url);
-        if (ogImg) item.imageUrl = ogImg;
+        const media = await extractArticleMedia(item.url);
+        if (media.videoUrl && !item.videoUrl) {
+          item.videoUrl = media.videoUrl;
+        }
+        if (media.imageUrls && media.imageUrls.length > 0) {
+          const merged = [...(item.imageUrls || (item.imageUrl ? [item.imageUrl] : []))];
+          for (const img of media.imageUrls) {
+            if (!merged.includes(img) && merged.length < 6) merged.push(img);
+          }
+          item.imageUrls = merged;
+          if (!item.imageUrl) item.imageUrl = merged[0] || null;
+        } else if (media.imageUrl && !item.imageUrl) {
+          item.imageUrl = media.imageUrl;
+          item.imageUrls = [media.imageUrl];
+        }
       } catch {}
     });
-  if (ogPromises.length > 0) {
-    await Promise.allSettled(ogPromises);
+  if (mediaPromises.length > 0) {
+    await Promise.allSettled(mediaPromises);
   }
 
+  // Helper: Flush queued overnight drafts when auto-publish is active during daytime
+  const flushQueuedDraftsIfAny = async (maxFlush = 2) => {
+    const canAutoPublish = user.autoPublish && user.channelId && !draftOnly;
+    if (!canAutoPublish) return 0;
+    const queuedDrafts = await getDraftPosts(userId, 10);
+    if (!queuedDrafts || queuedDrafts.length === 0) return 0;
+    let flushed = 0;
+    for (const draft of queuedDrafts.slice(0, maxFlush)) {
+      try {
+        const postHtml = draft.formattedHtml || preparePostForPublishing({ post: draft, user });
+        const sent = await sendRichPostSafe({
+          chatId: user.channelId,
+          postHtml,
+          imageUrl: draft.imageUrl,
+          mediaUrls: draft.mediaUrls,
+          videoUrl: draft.videoUrl,
+          buttons: null,
+          disableWebPagePreview: true,
+        });
+        if (sent && sent.message_id) {
+          await markPostPublished(draft.id, sent.message_id);
+          flushed++;
+        }
+      } catch (flushErr) {
+        console.warn(`Failed to flush queued draft #${draft.id}:`, flushErr.message);
+      }
+    }
+    return flushed;
+  };
+
   if (candidateItems.length === 0) {
+    const flushedCount = await flushQueuedDraftsIfAny(2);
+    if (flushedCount > 0 && chatId) {
+      await updateNotifyStatus(
+        `🚀 <b>پایش تکمیل شد!</b> تعداد <b>${flushedCount}</b> خبر ذخیره‌شده در صف به طور خودکار در کانال <code>${escHtml(user.channelId)}</code> منتشر شد.`,
+        mainMenuKeyboard(user)
+      );
+      return;
+    }
     await updateNotifyStatus(
       '✨ <b>پایش تکمیل شد.</b> خبر جدیدی نسبت به آخرین اسکن یافت نشد.',
       mainMenuKeyboard(user)
@@ -227,6 +284,8 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
             sourceName: item.sourceName,
             sourceUrl: item.url,
             imageUrl: item.imageUrl,
+            mediaUrls: item.imageUrls,
+            videoUrl: item.videoUrl,
             details: parsed.details,
           },
           user,
@@ -243,6 +302,8 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
           aiSummary,
           formattedHtml,
           imageUrl: item.imageUrl,
+          imageUrls: item.imageUrls,
+          videoUrl: item.videoUrl,
           category: itemCategory,
           importance,
         });
@@ -256,6 +317,8 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
             chatId: user.channelId,
             postHtml: formattedHtml,
             imageUrl: item.imageUrl,
+            imageUrls: item.imageUrls,
+            videoUrl: item.videoUrl,
             buttons: null,
             disableWebPagePreview: true,
           });
@@ -378,6 +441,8 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
         aiSummary,
         formattedHtml: itemPostHtml,
         imageUrl: item.imageUrl,
+        imageUrls: item.imageUrls,
+        videoUrl: item.videoUrl,
         category: itemCategory,
         importance,
       });

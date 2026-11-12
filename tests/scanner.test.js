@@ -338,3 +338,117 @@ test('sendRichPostSafe: preserves buttons across photo caption delivery', async 
   assert.ok(lastMsg.reply_markup, 'Reply markup must be preserved and not undefined');
   assert.equal(lastMsg.reply_markup.inline_keyboard[0][0].text, '✅ دکمه تایید');
 });
+
+test('sendRichPostSafe: supports multi-photo album (sendMediaGroup) and short video (sendVideo)', async () => {
+  sentMessages.length = 0;
+
+  // 1. Multi-photo album to channel (no buttons)
+  await sendRichPostSafe({
+    chatId: '@theNews_Persian',
+    postHtml: '🔹 <b>گزارش تصویری مدل جدید هوش مصنوعی</b>\n\nجزئیات کامل در ادامه...',
+    imageUrls: [
+      'https://techcrunch.com/uploads/slide1.jpg',
+      'https://techcrunch.com/uploads/slide2.jpg',
+      'https://techcrunch.com/uploads/slide3.jpg',
+    ],
+    buttons: null,
+  });
+
+  assert.equal(sentMessages.length, 1);
+  assert.equal(sentMessages[0].action, 'sendMediaGroup');
+  assert.equal(sentMessages[0].media.length, 3);
+  assert.equal(sentMessages[0].media[0].caption.includes('گزارش تصویری'), true);
+  assert.equal(sentMessages[0].media[1].caption, undefined);
+
+  // 2. Short video post
+  sentMessages.length = 0;
+  await sendRichPostSafe({
+    chatId: '@theNews_Persian',
+    postHtml: '🔹 <b>دموی ویدیویی مدل جدید OpenAI</b>',
+    videoUrl: 'https://cdn4.telesco.pe/file/openai_demo.mp4',
+    imageUrl: 'https://techcrunch.com/uploads/cover.jpg',
+    buttons: null,
+  });
+
+  assert.equal(sentMessages.length, 1);
+  assert.equal(sentMessages[0].action, 'sendVideo');
+  assert.equal(sentMessages[0].video, 'https://cdn4.telesco.pe/file/openai_demo.mp4');
+  assert.equal(sentMessages[0].caption.includes('دموی ویدیویی'), true);
+});
+
+test('runScanForUser: updates lastScannedAt for round-robin rotation and flushes queued drafts when autoPublish is ON', async () => {
+  resetMockDb();
+  sentMessages.length = 0;
+
+  await db.insert(users).values({
+    id: 20,
+    tgId: 900,
+    name: 'RotationUser',
+    channelId: '@theNews_Persian',
+    autoPublish: true,
+  }).run();
+
+  await db.insert(aiKeys).values({
+    id: 20,
+    userId: 900,
+    provider: 'gemini',
+    apiKey: 'gem_key_900',
+    status: 'active',
+  }).run();
+
+  // Source 1 was scanned recently (ts = 5000), Source 2 was never scanned (ts = null)
+  await db.insert(sources).values({
+    id: 201,
+    userId: 900,
+    name: 'RecentlyScannedRss',
+    type: 'rss',
+    urlOrHandle: 'https://mock.com/recent_rss',
+    lastScannedAt: 5000,
+    enabled: true,
+  }).run();
+
+  await db.insert(sources).values({
+    id: 202,
+    userId: 900,
+    name: 'UnscannedRss',
+    type: 'rss',
+    urlOrHandle: 'https://mock.com/unscanned_rss',
+    lastScannedAt: null,
+    enabled: true,
+  }).run();
+
+  // Also insert a queued overnight draft
+  await db.insert(posts).values({
+    id: 501,
+    userId: 900,
+    sourceName: 'OpenAI News',
+    sourceUrl: 'https://openai.com/news/1',
+    originalTitle: 'Overnight Draft',
+    originalHash: 'hash_overnight_1',
+    aiTitle: 'خبر شبانه در صف انتشار',
+    aiSummary: 'خلاصه خبر شبانه',
+    formattedHtml: '🔹 <b>خبر شبانه در صف انتشار</b>\n\nخلاصه خبر شبانه',
+    status: 'draft',
+  }).run();
+
+  const scannedUrls = [];
+  setMockFetch(async (url) => {
+    scannedUrls.push(url);
+    return {
+      ok: true,
+      status: 200,
+      async text() { return '<?xml version="1.0"?><rss><channel></channel></rss>'; },
+    };
+  });
+
+  // Scan with maxSources: 1 -> must pick UnscannedRss (id 202) first AND flush the queued draft!
+  await runScanForUser(900, null, { draftOnly: false, maxSources: 1 });
+  setMockFetch(null);
+
+  assert.equal(scannedUrls.includes('https://mock.com/unscanned_rss'), true, 'Must prioritize least-recently scanned source');
+  const updatedSrc = await db.select().from(sources).where((r) => r.id === 202).get();
+  assert.ok(updatedSrc.lastScannedAt > 0, 'lastScannedAt must be updated after scanning');
+
+  const flushedPost = await db.select().from(posts).where((r) => r.id === 501).get();
+  assert.equal(flushedPost.status, 'published', 'Queued overnight draft must be auto-published during daytime scan');
+});

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseJinaTelegramMarkdown, hashString, cleanText, harvestRssFeed, isValidNewsImageUrl, extractArticleOgImage } from 'lib/harvester';
+import { parseJinaTelegramMarkdown, parseTelegramWebHtml, hashString, cleanText, harvestRssFeed, isValidNewsImageUrl, isValidNewsVideoUrl, extractArticleOgImage, extractArticleMedia } from 'lib/harvester';
 import { normalizeSafeImageUrl } from 'lib/rich_post';
 import { setMockFetch } from 'sdk';
 
@@ -115,4 +115,26 @@ test('extractArticleOgImage: extracts og:image from HTML page', async () => {
   const img = await extractArticleOgImage('https://techcrunch.com/article-1');
   setMockFetch(null);
   assert.equal(img, 'https://techcrunch.com/image.jpg');
+});
+
+test('parseTelegramWebHtml: extracts multiple photos (album) and short video (.mp4) from Telegram widget HTML', () => {
+  const sampleHtml = `
+    <div class="tgme_widget_message_wrap">
+      <div class="tgme_widget_message" data-post="AiNewsChannel/501">
+        <a class="tgme_widget_message_photo_wrap" style="background-image:url('https://cdn4.telesco.pe/file/photo_one.jpg')"></a>
+        <a class="tgme_widget_message_photo_wrap" style="background-image:url('https://cdn4.telesco.pe/file/photo_two.jpg')"></a>
+        <a class="tgme_widget_message_photo_wrap" style="background-image:url('https://cdn4.telesco.pe/file/photo_three.jpg')"></a>
+        <video src="https://cdn4.telesco.pe/file/demo_ai_model.mp4" class="tgme_widget_message_video"></video>
+        <div class="tgme_widget_message_text">معرفی مدل جدید هوش مصنوعی با قابلیت تولید ویدیو و تحلیل چندوجهی پیشرفته</div>
+        <time datetime="2026-11-12T06:00:00+00:00"></time>
+      </div>
+    </div>
+  `;
+
+  const items = parseTelegramWebHtml(sampleHtml, 'AiNewsChannel');
+  assert.equal(items.length, 1);
+  assert.equal(items[0].imageUrls.length, 3, 'Must extract all 3 album photos');
+  assert.equal(items[0].imageUrl, 'https://cdn4.telesco.pe/file/photo_one.jpg');
+  assert.equal(items[0].videoUrl, 'https://cdn4.telesco.pe/file/demo_ai_model.mp4');
+  assert.equal(isValidNewsVideoUrl(items[0].videoUrl), true);
 });
