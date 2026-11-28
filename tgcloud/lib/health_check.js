@@ -21,6 +21,9 @@ function escHtml(str) {
 }
 
 function withTimeout(promise, ms = KEY_CHECK_TIMEOUT_MS) {
+  if (typeof setTimeout !== 'function') {
+    return promise;
+  }
   let timerId;
   const timeoutPromise = new Promise((_, reject) => {
     timerId = setTimeout(() => {
@@ -28,7 +31,7 @@ function withTimeout(promise, ms = KEY_CHECK_TIMEOUT_MS) {
     }, ms);
   });
   return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timerId !== undefined) clearTimeout(timerId);
+    if (timerId !== undefined && typeof clearTimeout === 'function') clearTimeout(timerId);
   });
 }
 
