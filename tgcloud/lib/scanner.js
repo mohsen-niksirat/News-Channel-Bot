@@ -20,7 +20,10 @@ import {
   saveDraftPost,
   getDraftPosts,
   markPostPublished,
+  getRecentPosts,
+  saveRejectedPostHash,
 } from 'lib/db';
+import { isLikelyAdOrSpam, isDuplicateOfRecentPosts } from 'lib/dedup';
 import { harvestTelegramChannel, harvestRssFeed, extractArticleMedia } from 'lib/harvester';
 import { generateNewsRewrite } from 'lib/ai_router';
 import { buildEditorialPost, buildBulletinPost, buildPostButtons, sendRichPostSafe, preparePostForPublishing, escHtml } from 'lib/rich_post';
@@ -33,6 +36,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   if (!user) return;
 
   const draftOnly = Boolean(options?.draftOnly);
+  const skipDraftFlush = Boolean(options?.skipDraftFlush);
   const notifyChat = chatId || userId;
   const maxSourcesLimit = options?.maxSources || 8;
   const maxItemsLimit = options?.maxItems || 5;
@@ -122,6 +126,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   });
 
   const harvestResults = await Promise.all(harvestPromises);
+  const recentPosts = (await getRecentPosts(userId, 48, 100)) || [];
   const candidateItems = [];
 
   for (const { src, items } of harvestResults) {
@@ -129,13 +134,40 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
     for (const item of items) {
       if (candidateItems.length >= maxItemsLimit) break;
       const exists = await isPostAlreadyHarvested(userId, item.hash);
-      if (!exists && !candidateItems.some((c) => c.hash === item.hash)) {
-        candidateItems.push({
-          ...item,
-          category: src.category,
-          sourceCategories: src.categories,
-        });
+      if (exists || candidateItems.some((c) => c.hash === item.hash)) {
+        continue;
       }
+
+      if (isLikelyAdOrSpam(item.title, item.content)) {
+        await saveRejectedPostHash({
+          userId,
+          sourceName: item.sourceName || src.name,
+          sourceUrl: item.url,
+          originalTitle: item.title,
+          originalHash: item.hash,
+          category: src.category || 'other',
+        }).catch(() => {});
+        continue;
+      }
+
+      if (isDuplicateOfRecentPosts(item, [...recentPosts, ...candidateItems])) {
+        await saveRejectedPostHash({
+          userId,
+          sourceName: item.sourceName || src.name,
+          sourceUrl: item.url,
+          originalTitle: item.title,
+          originalHash: item.hash,
+          category: src.category || 'other',
+        }).catch(() => {});
+        continue;
+      }
+
+      candidateItems.push({
+        ...item,
+        originalTitle: item.title,
+        category: src.category,
+        sourceCategories: src.categories,
+      });
     }
   }
 
@@ -166,7 +198,8 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   }
 
   // Helper: Flush queued overnight drafts when auto-publish is active during daytime
-  const flushQueuedDraftsIfAny = async (maxFlush = 2) => {
+  const flushQueuedDraftsIfAny = async (maxFlush = 1) => {
+    if (skipDraftFlush) return 0;
     const canAutoPublish = user.autoPublish && user.channelId && !draftOnly;
     if (!canAutoPublish) return 0;
     const queuedDrafts = await getDraftPosts(userId, 10);
@@ -183,6 +216,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
           videoUrl: draft.videoUrl,
           buttons: null,
           disableWebPagePreview: true,
+          disableNotification: (draft.importance || 3) < 5,
         });
         if (sent && sent.message_id) {
           await markPostPublished(draft.id, sent.message_id);
@@ -196,7 +230,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   };
 
   if (candidateItems.length === 0) {
-    const flushedCount = await flushQueuedDraftsIfAny(2);
+    const flushedCount = await flushQueuedDraftsIfAny(1);
     if (flushedCount > 0 && chatId) {
       await updateNotifyStatus(
         `🚀 <b>پایش تکمیل شد!</b> تعداد <b>${flushedCount}</b> خبر ذخیره‌شده در صف به طور خودکار در کانال <code>${escHtml(user.channelId)}</code> منتشر شد.`,
@@ -231,10 +265,14 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   "title": "یک تیتر کوتاه، جذاب و ترغیب‌کننده فارسی (حداکثر ۱۰ تا ۱۲ کلمه)",
   "summary": "یک گزارش موجز، جذاب و روان در ۲ تا ۳ جمله منسجم (شامل اصل رویداد و پیامد آن، حدود ۲۵۰ تا ۳۰۰ کاراکتر)",
   "details": ["نکته کلیدی یا آمار مهم ۱", "نکته کلیدی یا آمار مهم ۲"],
+  "whyItMatters": "یک جمله کوتاه فارسی درباره اینکه چرا این خبر مهم است",
+  "tags": ["#هوش_مصنوعی", "#OpenAI"],
   "importance": 4,
-  "category": "tech"
+  "category": "tech",
+  "isAd": false,
+  "isOffTopic": false
 }
-(importance یک عدد صحیح بین ۱ تا ۵ است. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. مهم: خلاصه و نکات باید فشرده و گیرا باشند تا بدون بریدگی در پست تصویری تلگرام قرار گیرند)`;
+(importance یک عدد صحیح بین ۱ تا ۵ است. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. tags آرایه‌ای شامل ۲ تا ۴ هشتگ مرتبط است. اگر متن تبلیغ، اسپم یا معرفی فیلترشکن است isAd را true و اگر بی‌ربط به اخبار فناوری/معتبر مانند قیمت طلا یا مطالب زرد است isOffTopic را true قرار بده. مهم: خلاصه و نکات باید فشرده و گیرا باشند تا بدون بریدگی در پست تصویری تلگرام قرار گیرند)`;
 
       try {
         const aiRes = await generateNewsRewrite({
@@ -270,10 +308,32 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
         const importance = parsed.importance;
         const itemCategory = parsed.category || item.category || 'tech';
 
+        // Reject ads / off-topic items and persist hash so they are never re-sent to AI
+        if (parsed.isAd || parsed.isOffTopic) {
+          console.log(`[Scanner] Item "${item.title}" flagged as ad/off-topic. Persisting rejected hash.`);
+          await saveRejectedPostHash({
+            userId,
+            sourceName: item.sourceName,
+            sourceUrl: item.url,
+            originalTitle: item.title,
+            originalHash: item.hash,
+            category: itemCategory,
+          }).catch(() => {});
+          continue;
+        }
+
         // Check if category is enabled for this source
         const allowedCategories = parseSourceCategories(item.sourceCategories);
         if (!allowedCategories.includes(itemCategory)) {
           console.log(`[Scanner] Item "${item.title}" categorized as "${itemCategory}", disabled for source "${item.sourceName}". Skipping.`);
+          await saveRejectedPostHash({
+            userId,
+            sourceName: item.sourceName,
+            sourceUrl: item.url,
+            originalTitle: item.title,
+            originalHash: item.hash,
+            category: itemCategory,
+          }).catch(() => {});
           continue;
         }
 
@@ -287,6 +347,9 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
             mediaUrls: item.imageUrls,
             videoUrl: item.videoUrl,
             details: parsed.details,
+            importance,
+            whyItMatters: parsed.whyItMatters,
+            tags: parsed.tags,
           },
           user,
           details: parsed.details,
@@ -321,6 +384,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
             videoUrl: item.videoUrl,
             buttons: null,
             disableWebPagePreview: true,
+            disableNotification: (importance || 3) < 5,
           });
           if (sent && sent.message_id) {
             await markPostPublished(saved.id, sent.message_id);
@@ -371,10 +435,14 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
 {
   "title": "تیتر جذاب",
   "summary": "خلاصه ۲ خطی",
+  "whyItMatters": "یک جمله کوتاه فارسی درباره اهمیت خبر",
+  "tags": ["#هوش_مصنوعی", "#فناوری"],
   "importance": 3,
-  "category": "tech"
+  "category": "tech",
+  "isAd": false,
+  "isOffTopic": false
 }
-(importance یک عدد صحیح بین ۱ تا ۵ است. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است)`;
+(importance یک عدد صحیح بین ۱ تا ۵ است. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ/اسپم است isAd را true و اگر بی‌ربط است isOffTopic را true قرار بده)`;
 
     try {
       const aiRes = await generateNewsRewrite({
@@ -406,10 +474,31 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
       const importance = parsed.importance;
       const itemCategory = parsed.category || item.category || 'tech';
 
+      if (parsed.isAd || parsed.isOffTopic) {
+        console.log(`[Scanner] Bulletin item "${item.title}" flagged as ad/off-topic. Persisting rejected hash.`);
+        await saveRejectedPostHash({
+          userId,
+          sourceName: item.sourceName,
+          sourceUrl: item.url,
+          originalTitle: item.title,
+          originalHash: item.hash,
+          category: itemCategory,
+        }).catch(() => {});
+        continue;
+      }
+
       // Check if category is enabled for this source
       const allowedCategories = parseSourceCategories(item.sourceCategories);
       if (!allowedCategories.includes(itemCategory)) {
         console.log(`[Scanner] Item "${item.title}" categorized as "${itemCategory}", disabled for source "${item.sourceName}". Skipping.`);
+        await saveRejectedPostHash({
+          userId,
+          sourceName: item.sourceName,
+          sourceUrl: item.url,
+          originalTitle: item.title,
+          originalHash: item.hash,
+          category: itemCategory,
+        }).catch(() => {});
         continue;
       }
 
@@ -418,6 +507,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
         aiSummary,
         sourceName: item.sourceName,
         sourceUrl: item.url,
+        importance,
       });
 
       const itemPostHtml = preparePostForPublishing({
@@ -427,6 +517,9 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
           sourceName: item.sourceName,
           sourceUrl: item.url,
           imageUrl: item.imageUrl,
+          importance,
+          whyItMatters: parsed.whyItMatters,
+          tags: parsed.tags,
         },
         user,
       });
@@ -456,7 +549,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   if (processedItems.length === 0) return;
 
   // Build the cohesive bulletin post
-  const nowHour = new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+  const nowHour = new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tehran' });
   const bulletinHtml = buildBulletinPost({
     bulletinTitle: `🗞️ گزیده مهم‌ترین رویدادها (ساعت ${nowHour})`,
     items: processedItems,
@@ -466,11 +559,13 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   // If autoPublish is ON and not in draftOnly mode, publish bulletin post to the channel
   const canAutoPublish = user.autoPublish && user.channelId && !draftOnly;
   if (canAutoPublish) {
+    const maxImportance = processedItems.reduce((m, it) => Math.max(m, it.importance || 3), 3);
     const sent = await sendRichPostSafe({
       chatId: user.channelId,
       postHtml: bulletinHtml,
       buttons: null,
       disableWebPagePreview: true,
+      disableNotification: maxImportance < 5,
     });
 
     if (sent && sent.message_id) {

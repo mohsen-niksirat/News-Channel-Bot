@@ -286,9 +286,10 @@ test('runScanForUser: category filtering skips items whose category is disabled 
   await runScanForUser(700, 700);
   setMockFetch(null);
 
-  // The item should be skipped and NOT saved to posts because 'economy' is disabled for this source
+  // The item should be skipped and saved with status 'rejected' so it is not re-sent to AI
   const saved = await db.select().from(posts).where((r) => r.userId === 700).get();
-  assert.equal(Boolean(saved), false, 'Item with disabled category must be filtered out');
+  assert.ok(saved, 'Rejected item hash must be persisted');
+  assert.equal(saved.status, 'rejected', 'Item with disabled category must be marked rejected');
 });
 
 test('truncateHtmlPreservingTags: strictly keeps tags balanced and respects max length', () => {
@@ -451,4 +452,263 @@ test('runScanForUser: updates lastScannedAt for round-robin rotation and flushes
 
   const flushedPost = await db.select().from(posts).where((r) => r.id === 501).get();
   assert.equal(flushedPost.status, 'published', 'Queued overnight draft must be auto-published during daytime scan');
+});
+
+test('runScanForUser: persists rejected hash for AI-flagged ad/off-topic items and skips on rescan', async () => {
+  resetMockDb();
+  sentMessages.length = 0;
+
+  await db.insert(users).values({
+    id: 21,
+    tgId: 910,
+    name: 'AdFilterUser',
+    channelId: '@ad_test_channel',
+    autoPublish: true,
+  }).run();
+
+  await db.insert(aiKeys).values({
+    id: 21,
+    userId: 910,
+    provider: 'gemini',
+    apiKey: 'gem_key_910',
+    status: 'active',
+  }).run();
+
+  await db.insert(sources).values({
+    id: 211,
+    userId: 910,
+    name: 'MixedFeed',
+    type: 'rss',
+    urlOrHandle: 'https://mock.com/ad_feed',
+    enabled: true,
+  }).run();
+
+  let aiCalls = 0;
+  setMockFetch(async (url) => {
+    if (url.includes('ad_feed')) {
+      const xml = `<?xml version="1.0"?><rss><channel><item>
+        <title>قیمت طلا و سکه امروز در بازار تهران</title>
+        <link>https://mock.com/news/gold-price-today</link>
+        <description>گزارش نرخ ارز و طلا در بازار آزاد</description>
+      </item></channel></rss>`;
+      return { ok: true, status: 200, async text() { return xml; } };
+    }
+    if (!url.includes('generativelanguage.googleapis.com')) {
+      return { ok: true, status: 200, async text() { return ''; } };
+    }
+    aiCalls++;
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                title: 'قیمت طلا امروز',
+                summary: 'نرخ طلا در بازار',
+                importance: 1,
+                category: 'economy',
+                isAd: false,
+                isOffTopic: true,
+              }),
+            },
+          }],
+          usage: { prompt_tokens: 30, completion_tokens: 15, total_tokens: 45 },
+        };
+      },
+    };
+  });
+
+  await runScanForUser(910, null, { draftOnly: false });
+  assert.equal(aiCalls, 1, 'First scan calls AI once');
+  const saved = await db.select().from(posts).where((r) => r.userId === 910).get();
+  assert.ok(saved, 'Off-topic item hash must be saved');
+  assert.equal(saved.status, 'rejected', 'Off-topic item must be marked rejected');
+  assert.equal(sentMessages.length, 0, 'Off-topic item must not be published');
+
+  // Second scan with same feed should NOT call AI again
+  await runScanForUser(910, null, { draftOnly: false });
+  setMockFetch(null);
+  assert.equal(aiCalls, 1, 'Second scan must skip already-rejected hash without calling AI');
+});
+
+test('runScanForUser: cross-source dedup skips duplicate story from second source', async () => {
+  resetMockDb();
+  sentMessages.length = 0;
+
+  await db.insert(users).values({
+    id: 22,
+    tgId: 920,
+    name: 'DedupUser',
+    channelId: '@dedup_channel',
+    autoPublish: false,
+  }).run();
+
+  await db.insert(aiKeys).values({
+    id: 22,
+    userId: 920,
+    provider: 'gemini',
+    apiKey: 'gem_key_920',
+    status: 'active',
+  }).run();
+
+  await db.insert(sources).values({
+    id: 221,
+    userId: 920,
+    name: 'SourceA',
+    type: 'rss',
+    urlOrHandle: 'https://mock.com/source_a',
+    enabled: true,
+  }).run();
+
+  await db.insert(sources).values({
+    id: 222,
+    userId: 920,
+    name: 'SourceB',
+    type: 'rss',
+    urlOrHandle: 'https://mock.com/source_b',
+    enabled: true,
+  }).run();
+
+  let aiCalls = 0;
+  setMockFetch(async (url) => {
+    if (url.includes('source_a')) {
+      const xml = `<?xml version="1.0"?><rss><channel><item>
+        <title>OpenAI launches GPT-5 with revolutionary reasoning capabilities</title>
+        <link>https://source-a.com/openai-gpt5-launch</link>
+        <description>OpenAI announced GPT-5 today.</description>
+      </item></channel></rss>`;
+      return { ok: true, status: 200, async text() { return xml; } };
+    }
+    if (url.includes('source_b')) {
+      const xml = `<?xml version="1.0"?><rss><channel><item>
+        <title>OpenAI launches GPT-5 with revolutionary reasoning capabilities today</title>
+        <link>https://source-b.com/openai-gpt5-news</link>
+        <description>OpenAI announced GPT-5 today.</description>
+      </item></channel></rss>`;
+      return { ok: true, status: 200, async text() { return xml; } };
+    }
+    if (!url.includes('generativelanguage.googleapis.com')) {
+      return { ok: true, status: 200, async text() { return ''; } };
+    }
+    aiCalls++;
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                title: 'رونمایی OpenAI از GPT-5',
+                summary: 'مدل جدید با قابلیت استدلال پیشرفته معرفی شد.',
+                whyItMatters: 'گام بزرگ در هوش مصنوعی.',
+                tags: ['#OpenAI', '#GPT5'],
+                importance: 5,
+                category: 'tech',
+                isAd: false,
+                isOffTopic: false,
+              }),
+            },
+          }],
+          usage: { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 },
+        };
+      },
+    };
+  });
+
+  await runScanForUser(920, null, { draftOnly: true });
+  setMockFetch(null);
+
+  assert.equal(aiCalls, 1, 'Duplicate story across sources must only invoke AI once');
+  const allPosts = await db.select().from(posts).where((r) => r.userId === 920).all();
+  const drafts = allPosts.filter((p) => p.status === 'draft');
+  const rejected = allPosts.filter((p) => p.status === 'rejected');
+  assert.equal(drafts.length, 1, 'Only one draft should be saved');
+  assert.equal(rejected.length, 1, 'Duplicate item hash should be persisted as rejected');
+});
+
+test('runScanForUser: sends loud notification for importance 5 and silent for importance < 5', async () => {
+  resetMockDb();
+  sentMessages.length = 0;
+
+  await db.insert(users).values({
+    id: 23,
+    tgId: 930,
+    name: 'NotifUser',
+    channelId: '@notif_channel',
+    autoPublish: true,
+    publishMode: 'individual',
+  }).run();
+
+  await db.insert(aiKeys).values({
+    id: 23,
+    userId: 930,
+    provider: 'gemini',
+    apiKey: 'gem_key_930',
+    status: 'active',
+  }).run();
+
+  await db.insert(sources).values({
+    id: 231,
+    userId: 930,
+    name: 'NotifFeed',
+    type: 'rss',
+    urlOrHandle: 'https://mock.com/notif_feed',
+    enabled: true,
+  }).run();
+
+  let aiCalls = 0;
+  setMockFetch(async (url) => {
+    if (url.includes('notif_feed')) {
+      const xml = `<?xml version="1.0"?><rss><channel>
+        <item>
+          <title>Major breakthrough in quantum computing announced</title>
+          <link>https://mock.com/news/breaking-quantum</link>
+          <description>Huge quantum news</description>
+        </item>
+        <item>
+          <title>Minor update released for text editor plugin</title>
+          <link>https://mock.com/news/minor-plugin</link>
+          <description>Small bugfix release</description>
+        </item>
+      </channel></rss>`;
+      return { ok: true, status: 200, async text() { return xml; } };
+    }
+    if (!url.includes('generativelanguage.googleapis.com')) {
+      return { ok: true, status: 200, async text() { return ''; } };
+    }
+    aiCalls++;
+    const isBreaking = aiCalls === 1;
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                title: isBreaking ? 'خبر فوری کوانتومی' : 'بروزرسانی جزئی افزونه',
+                summary: isBreaking ? 'دستاورد بزرگ در رایانش کوانتومی.' : 'رفع باگ جزئی در افزونه.',
+                importance: isBreaking ? 5 : 3,
+                category: 'tech',
+                isAd: false,
+                isOffTopic: false,
+              }),
+            },
+          }],
+          usage: { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 },
+        };
+      },
+    };
+  });
+
+  await runScanForUser(930, null, { draftOnly: false });
+  setMockFetch(null);
+
+  const channelMsgs = sentMessages.filter((m) => m.chat_id === '@notif_channel');
+  assert.equal(channelMsgs.length, 2, 'Both posts should be published to channel');
+  assert.equal(channelMsgs[0].disable_notification, false, 'Importance 5 breaking news must be loud (disable_notification: false)');
+  assert.equal(channelMsgs[1].disable_notification, true, 'Importance 3 routine news must be silent (disable_notification: true)');
 });

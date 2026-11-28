@@ -3,7 +3,7 @@
 // Formats via buildBulletinPost and publishes according to scheduleWindows
 
 import { db, api } from 'sdk';
-import { eq, and, or } from 'sdk/db';
+import { eq, and, or, gte } from 'sdk/db';
 import { posts } from 'schema';
 import { getUser } from 'lib/db';
 import { buildBulletinPost, sendRichPostSafe, escHtml } from 'lib/rich_post';
@@ -69,7 +69,11 @@ export async function getTopDigestPostsForUser(userId, limit = 8, sinceTimestamp
   const allPosts = await db
     .select()
     .from(posts)
-    .where(or(eq(posts.userId, userId), eq(posts.userId, targetId)))
+    .where(and(
+      or(eq(posts.userId, userId), eq(posts.userId, targetId)),
+      gte(posts.createdAt, since)
+    ))
+    .limit(100)
     .all();
 
   const candidates = allPosts.filter(

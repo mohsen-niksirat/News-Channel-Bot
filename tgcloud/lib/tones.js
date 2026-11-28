@@ -63,7 +63,19 @@ export function getToneSystemPrompt(user) {
  */
 export function parseAiNewsJson(rawText) {
   if (!rawText || typeof rawText !== 'string') {
-    return { success: false, title: '', summary: '', details: '', importance: null, mode: 'empty' };
+    return {
+      success: false,
+      title: '',
+      summary: '',
+      details: '',
+      importance: null,
+      category: null,
+      isAd: false,
+      isOffTopic: false,
+      whyItMatters: '',
+      tags: [],
+      mode: 'empty',
+    };
   }
 
   // 1. Clean thinking tags if model outputs <thought>...</thought>
@@ -119,6 +131,15 @@ export function parseAiNewsJson(rawText) {
             }
           }
 
+          const isAd = Boolean(parsed.isAd || parsed.is_ad);
+          const isOffTopic = Boolean(parsed.isOffTopic || parsed.is_off_topic);
+          const whyItMatters = typeof parsed.whyItMatters === 'string'
+            ? parsed.whyItMatters.trim()
+            : (typeof parsed.why_it_matters === 'string' ? parsed.why_it_matters.trim() : '');
+          const tags = Array.isArray(parsed.tags)
+            ? parsed.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 4)
+            : [];
+
           return {
             success: true,
             title,
@@ -126,6 +147,10 @@ export function parseAiNewsJson(rawText) {
             details: detailsText,
             importance,
             category,
+            isAd,
+            isOffTopic,
+            whyItMatters,
+            tags,
             mode: 'json',
           };
         }
@@ -152,6 +177,10 @@ export function parseAiNewsJson(rawText) {
       details,
       importance: null,
       category: null,
+      isAd: false,
+      isOffTopic: false,
+      whyItMatters: '',
+      tags: [],
       mode: 'legacy',
     };
   }
@@ -165,6 +194,10 @@ export function parseAiNewsJson(rawText) {
     details: '',
     importance: null,
     category: null,
+    isAd: false,
+    isOffTopic: false,
+    whyItMatters: '',
+    tags: [],
     mode: 'raw',
   };
 }

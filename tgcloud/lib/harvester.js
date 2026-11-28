@@ -30,6 +30,21 @@ export function isValidNewsImageUrl(url) {
   // Reject vector icons and tracking pixels
   if (lower.endsWith('.svg') || lower.includes('.svg?') || lower.includes('1x1') || lower.includes('pixel')) return false;
 
+  // Reject tiny icon, logo, avatar, badge, and thumbnail artifacts
+  if (
+    lower.includes('logo') ||
+    lower.includes('icon') ||
+    lower.includes('gravatar') ||
+    lower.includes('32x32') ||
+    lower.includes('64x64') ||
+    lower.includes('150x150') ||
+    lower.includes('100x100') ||
+    lower.includes('tc-logo') ||
+    lower.includes('badge')
+  ) {
+    return false;
+  }
+
   return true;
 }
 
@@ -102,6 +117,7 @@ export function hashString(str) {
 export function cleanText(rawHtml) {
   if (!rawHtml) return '';
   return rawHtml
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/p>/gi, '\n\n')
     .replace(/<[^>]+>/g, '')
@@ -359,16 +375,21 @@ export async function harvestTelegramChannel(channelHandle, maxPosts = 2, custom
 }
 
 /**
- * Extracts items from standard RSS feeds (Zoomit, TechCrunch, Verge, Euronews, etc.)
+ * Extracts items from standard RSS 2.0 and Atom feeds (Zoomit, TechCrunch, Verge, Hugging Face, Euronews, etc.)
  */
 export async function harvestRssFeed(feedUrl, sourceName = 'RSS', maxItems = 2) {
   try {
-    const res = await fetch(feedUrl, {
+    const fetchOptions = {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) NewsStudio/1.0',
-        'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+        'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
       },
-    });
+    };
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal?.timeout === 'function') {
+      fetchOptions.signal = AbortSignal.timeout(7000);
+    }
+
+    const res = await fetch(feedUrl, fetchOptions);
 
     if (!res.ok) {
       return [];
@@ -377,16 +398,37 @@ export async function harvestRssFeed(feedUrl, sourceName = 'RSS', maxItems = 2) 
     const xml = await res.text();
     const items = [];
 
-    const itemBlocks = xml.split(/<item[\s>]/i);
-    for (let i = 1; i < itemBlocks.length; i++) {
-      const chunk = itemBlocks[i].split(/<\/item>/i)[0];
+    const rssBlocks = xml.split(/<item[\s>]/i);
+    const isAtom = rssBlocks.length <= 1 && /<entry[\s>]/i.test(xml);
+    const blocks = isAtom ? xml.split(/<entry[\s>]/i) : rssBlocks;
+    const endTagRegex = isAtom ? /<\/entry>/i : /<\/item>/i;
+
+    for (let i = 1; i < blocks.length; i++) {
+      const chunk = blocks[i].split(endTagRegex)[0];
 
       const titleMatch = chunk.match(/<title(?:\s+[^>]*)?>([\s\S]*?)<\/title>/i);
-      const linkMatch = chunk.match(/<link(?:\s+[^>]*)?>([\s\S]*?)<\/link>/i);
-      const descMatch = chunk.match(/<description(?:\s+[^>]*)?>([\s\S]*?)<\/description>/i) || chunk.match(/<content:encoded(?:\s+[^>]*)?>([\s\S]*?)<\/content:encoded>/i);
+      let link = '';
+      if (isAtom) {
+        const altLinkMatch =
+          chunk.match(/<link[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["'][^>]*\/?>/i) ||
+          chunk.match(/<link[^>]*href=["']([^"']+)["'][^>]*rel=["']alternate["'][^>]*\/?>/i) ||
+          chunk.match(/<link[^>]+href=["']([^"']+)["'][^>]*\/?>/i);
+        if (altLinkMatch) {
+          link = altLinkMatch[1].replace(/&amp;/g, '&').trim();
+        } else {
+          const textLinkMatch = chunk.match(/<link(?:\s+[^>]*)?>([\s\S]*?)<\/link>/i);
+          link = (textLinkMatch ? textLinkMatch[1] : '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
+        }
+      } else {
+        const linkMatch = chunk.match(/<link(?:\s+[^>]*)?>([\s\S]*?)<\/link>/i);
+        link = (linkMatch ? linkMatch[1] : '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
+      }
+
+      const descMatch = isAtom
+        ? (chunk.match(/<summary(?:\s+[^>]*)?>([\s\S]*?)<\/summary>/i) || chunk.match(/<content(?:\s+[^>]*)?>([\s\S]*?)<\/content>/i))
+        : (chunk.match(/<description(?:\s+[^>]*)?>([\s\S]*?)<\/description>/i) || chunk.match(/<content:encoded(?:\s+[^>]*)?>([\s\S]*?)<\/content:encoded>/i));
 
       const title = cleanText(titleMatch ? titleMatch[1] : '');
-      const link = (linkMatch ? linkMatch[1] : '').replace(/<!\[CDATA\[(.*?)\]\]>/g, '$1').trim();
       const desc = cleanText(descMatch ? descMatch[1] : '');
 
       if (!title || !link) continue;
@@ -440,15 +482,20 @@ export async function harvestRssFeed(feedUrl, sourceName = 'RSS', maxItems = 2) 
         addCandidateImage(tm[1]);
       }
 
-      // 4. <img> and <video> tags in description or content:encoded
+      // 4. <img> and <video> tags in description, summary, or content (including HTML-escaped Atom content)
+      const unescapedChunk = chunk
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'");
       const imgRegex = /<img[^>]+src=["'](https?:\/\/[^"']+\.(?:jpg|jpeg|png|webp)[^"']*)["']/gi;
       let im;
-      while ((im = imgRegex.exec(chunk)) !== null) {
+      while ((im = imgRegex.exec(unescapedChunk)) !== null) {
         addCandidateImage(im[1]);
       }
 
       if (!videoUrl) {
-        const vidTagMatch = chunk.match(/<(?:video|source)[^>]+src=["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i);
+        const vidTagMatch = unescapedChunk.match(/<(?:video|source)[^>]+src=["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i);
         if (vidTagMatch && vidTagMatch[1]) {
           const cleanedVid = cleanMediaUrl(vidTagMatch[1]);
           if (cleanedVid && isValidNewsVideoUrl(cleanedVid)) {

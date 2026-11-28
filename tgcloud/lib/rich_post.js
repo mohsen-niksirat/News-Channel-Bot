@@ -81,8 +81,8 @@ export function buildBulletinPost({
   footerText = '📢 @MyLeitner',
   useExpandable = true,
 }) {
-  const nowStr = new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
-  const dateStr = new Date().toLocaleDateString('fa-IR');
+  const nowStr = new Date().toLocaleTimeString('fa-IR', { timeZone: 'Asia/Tehran', hour: '2-digit', minute: '2-digit' });
+  const dateStr = new Date().toLocaleDateString('fa-IR', { timeZone: 'Asia/Tehran' });
   const safeTitle = escHtml(bulletinTitle || `🗞️ گزیده مهم‌ترین رویدادها (ساعت ${nowStr})`);
 
   let post = `<b>${safeTitle}</b>\n`;
@@ -325,6 +325,7 @@ export async function sendRichPostSafe({
   videoUrl = null,
   buttons = null,
   disableWebPagePreview = true,
+  disableNotification = false,
 }) {
   const safePhotos = parseSafeMediaUrls(imageUrls || mediaUrls, imageUrl);
   const safeImageUrl = safePhotos[0] || normalizeSafeImageUrl(imageUrl);
@@ -337,6 +338,7 @@ export async function sendRichPostSafe({
 
   // Strictly disable web link previews so images never show as preview cards
   const linkPreviewOpt = { is_disabled: true };
+  const silent = Boolean(disableNotification);
   let currentButtons = buttons;
 
   // 0A. Short Video Mode (if videoUrl is available and valid)
@@ -348,6 +350,7 @@ export async function sendRichPostSafe({
         caption: safeContent,
         parse_mode: 'HTML',
         supports_streaming: true,
+        disable_notification: silent,
         reply_markup: currentButtons || undefined,
       });
     } catch (vidErr) {
@@ -360,6 +363,7 @@ export async function sendRichPostSafe({
           caption: basicVidHtml,
           parse_mode: 'HTML',
           supports_streaming: true,
+          disable_notification: silent,
           reply_markup: currentButtons || undefined,
         });
       } catch (vidErr2) {
@@ -379,6 +383,7 @@ export async function sendRichPostSafe({
       const groupRes = await api.sendMediaGroup({
         chat_id: chatId,
         media: mediaPayload,
+        disable_notification: silent,
       });
       if (Array.isArray(groupRes) && groupRes[0]) {
         return groupRes[0];
@@ -401,6 +406,7 @@ export async function sendRichPostSafe({
         photo: safeImageUrl,
         caption: safeContent,
         parse_mode: 'HTML',
+        disable_notification: silent,
         reply_markup: currentButtons || undefined,
       });
     } else {
@@ -408,6 +414,7 @@ export async function sendRichPostSafe({
         chat_id: chatId,
         text: safeContent,
         parse_mode: 'HTML',
+        disable_notification: silent,
         reply_markup: currentButtons || undefined,
         disable_web_page_preview: true,
         link_preview_options: linkPreviewOpt,
@@ -430,6 +437,7 @@ export async function sendRichPostSafe({
           photo: safeImageUrl,
           caption: basicHtml,
           parse_mode: 'HTML',
+          disable_notification: silent,
           reply_markup: currentButtons || undefined,
         });
       } else {
@@ -437,6 +445,7 @@ export async function sendRichPostSafe({
           chat_id: chatId,
           text: basicHtml,
           parse_mode: 'HTML',
+          disable_notification: silent,
           reply_markup: currentButtons || undefined,
           disable_web_page_preview: true,
           link_preview_options: linkPreviewOpt,
@@ -457,6 +466,7 @@ export async function sendRichPostSafe({
             chat_id: chatId,
             photo: safeImageUrl,
             caption: plain.slice(0, 1020),
+            disable_notification: silent,
             reply_markup: currentButtons || undefined,
           });
         } catch (photoErr) {
@@ -466,6 +476,7 @@ export async function sendRichPostSafe({
       return await api.sendMessage({
         chat_id: chatId,
         text: plain.slice(0, 4090),
+        disable_notification: silent,
         reply_markup: currentButtons || undefined,
         disable_web_page_preview: true,
         link_preview_options: linkPreviewOpt,
@@ -510,11 +521,21 @@ export function preparePostForPublishing({ post, user, details = null }) {
     }
   }
 
-  // 1. Guaranteed Bottom Section (Source Link + Divider + Footer)
+  // 1. Guaranteed Bottom Section (Source Link + Tags + Divider + Footer)
   let bottom = '';
   if (sourceUrl) {
     const validLink = normalizeButtonUrl(sourceUrl) || sourceUrl;
     bottom += `🔗 <a href="${validLink}">مطالعه متن کامل در ${escHtml(sourceName)}</a>\n\n`;
+  }
+  if (Array.isArray(post?.tags) && post.tags.length > 0) {
+    const normalizedTags = post.tags
+      .map((t) => String(t).trim().replace(/^#+/, '').replace(/\s+/g, '_'))
+      .filter(Boolean)
+      .slice(0, 4)
+      .map((t) => `#${escHtml(t)}`);
+    if (normalizedTags.length > 0) {
+      bottom += `${normalizedTags.join(' ')}\n`;
+    }
   }
   const safeFooter = (footerText.includes('<') && footerText.includes('>'))
     ? footerText
@@ -522,28 +543,35 @@ export function preparePostForPublishing({ post, user, details = null }) {
   bottom += `──────────────────\n${safeFooter}`;
 
   // 2. Title Section
-  const titlePart = title ? `🔹 <b>${escHtml(title)}</b>\n\n` : '';
+  const breakingPrefix = Number(post?.importance) >= 5 ? '🚨 <b>خبر فوری</b>\n' : '';
+  const titlePart = title ? `${breakingPrefix}🔹 <b>${escHtml(title)}</b>\n\n` : '';
 
   // 3. Middle Content Budgeting
   // Telegram photo/video caption maximum limit is 1024 characters.
-  // We reserve budget so that title + summary + bullets + bottom is strictly <= 900 chars,
+  // We reserve budget so that title + summary + bullets + whyItMatters + bottom is strictly <= 900 chars,
   // ensuring the footer, source link, and review queue headers never exceed 1024 chars.
-  const hasPhoto = Boolean(post?.imageUrl || post?.videoUrl || post?.mediaUrls);
+  const hasPhoto = Boolean(post?.imageUrl || post?.videoUrl || parseSafeMediaUrls(post?.mediaUrls || post?.imageUrls).length > 0);
   const targetMaxLen = hasPhoto ? 900 : 3800;
   const maxMiddleBudget = targetMaxLen - titlePart.length - bottom.length - 15;
 
   let bulletPart = '';
   if (rawDetails) {
-    const detailList = (Array.isArray(rawDetails) ? rawDetails : [rawDetails])
-      .map((d) => String(d).trim())
+    const rawList = Array.isArray(rawDetails)
+      ? rawDetails.flatMap((d) => String(d).split('\n'))
+      : String(rawDetails).split('\n');
+    const detailList = rawList
+      .map((d) => d.trim())
       .filter((d) => d.length > 0)
       .slice(0, hasPhoto ? 2 : 4);
     if (detailList.length > 0) {
       bulletPart = detailList
-        .map((d) => `▫️ ${escHtml(d.replace(/^[▫️•\-\*]\s*/, ''))}`)
+        .map((d) => `▫️ ${escHtml(d.replace(/^(?:▫️|[•\-\*])\s*/, ''))}`)
         .join('\n') + '\n\n';
     }
   }
+
+  const whyItMattersRaw = typeof post?.whyItMatters === 'string' ? post.whyItMatters.trim() : '';
+  const whyPart = whyItMattersRaw ? `💡 <b>چرا مهم است؟</b> ${escHtml(whyItMattersRaw)}\n\n` : '';
 
   let cleanSummary = summary;
   if (!cleanSummary && post?.formattedHtml) {
@@ -556,7 +584,7 @@ export function preparePostForPublishing({ post, user, details = null }) {
     cleanSummary = clean;
   }
 
-  const maxSummaryLen = maxMiddleBudget - bulletPart.length;
+  const maxSummaryLen = maxMiddleBudget - bulletPart.length - whyPart.length;
   if (cleanSummary && cleanSummary.length > maxSummaryLen) {
     const trimmed = cleanSummary.slice(0, Math.max(50, maxSummaryLen - 4));
     const lastSpace = trimmed.lastIndexOf(' ');
@@ -568,6 +596,6 @@ export function preparePostForPublishing({ post, user, details = null }) {
     : escHtml(cleanSummary);
   const summaryPart = cleanSummary ? `${safeSummaryText}\n\n` : '';
 
-  const body = `${titlePart}${summaryPart}${bulletPart}${bottom}`;
+  const body = `${titlePart}${summaryPart}${bulletPart}${whyPart}${bottom}`;
   return body.trim();
 }

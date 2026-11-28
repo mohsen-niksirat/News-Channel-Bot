@@ -163,7 +163,7 @@ export async function markKeyResult(keyId, success, statusCode = 200) {
 async function callGemini(apiKey, model, systemPrompt, userPrompt, maxTokens = 800) {
   const url = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
   const candidateModels = [
-    model && !model.includes('1.5') && !model.includes('2.0') && !model.includes('2.5') ? model : 'gemini-3.1-flash-lite',
+    model && !model.includes('1.5') && !model.includes('2.0') ? model : 'gemini-3.1-flash-lite',
     'gemini-3.1-flash-lite',
     'gemma-4-26b-a4b-it',
   ].filter((m, i, arr) => m && arr.indexOf(m) === i);
@@ -187,6 +187,7 @@ async function callGemini(apiKey, model, systemPrompt, userPrompt, maxTokens = 8
           temperature: 0.3,
           max_tokens: maxTokens,
         }),
+        signal: (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? AbortSignal.timeout(12000) : undefined,
       });
 
       if (!res.ok) {
@@ -240,6 +241,7 @@ async function callOpenAICompatible(baseUrl, apiKey, model, systemPrompt, userPr
       temperature: 0.3,
       max_tokens: maxTokens,
     }),
+    signal: (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? AbortSignal.timeout(12000) : undefined,
   });
 
   if (!res.ok) {
@@ -317,7 +319,7 @@ export async function generateNewsRewrite({
           model = customProv.defaultModel || 'claude-sonnet-5';
         }
       } else {
-        if (!model || model.startsWith('claude') || model.includes('sonnet') || model.includes('1.5') || model.includes('2.0') || model.includes('2.5')) {
+        if (!model || model.startsWith('claude') || model.includes('sonnet') || model.includes('1.5') || model.includes('2.0')) {
           model = DEFAULT_MODELS[provider] || 'gemini-3.1-flash-lite';
         }
       }

@@ -1,5 +1,5 @@
 import { db } from 'sdk';
-import { eq, and, or, desc, asc, sql } from 'sdk/db';
+import { eq, and, or, desc, asc, gte, sql } from 'sdk/db';
 import { users, sources, customProviders, aiKeys, tokenUsage, posts } from 'schema';
 import { calculateTokenCost, formatCostUsd, PRICING_DISCLAIMER, PRICING_LAST_UPDATED } from 'lib/pricing';
 
@@ -510,6 +510,49 @@ export async function markPostPublished(postId, publishedMessageId) {
 
 export async function markPostRejected(postId) {
   await db.update(posts).set({ status: 'rejected' }).where(eq(posts.id, postId)).run();
+}
+
+export async function getRecentPosts(userId, hours = 48, limit = 100) {
+  const u = await getUser(userId);
+  const targetId = u ? u.id : userId;
+  const since = Math.floor(Date.now() / 1000) - Math.max(1, Number(hours) || 48) * 3600;
+  return await db
+    .select()
+    .from(posts)
+    .where(
+      and(
+        or(eq(posts.userId, userId), eq(posts.userId, targetId)),
+        gte(posts.createdAt, since)
+      )
+    )
+    .orderBy(desc(posts.id))
+    .limit(limit)
+    .all();
+}
+
+export async function saveRejectedPostHash({
+  userId,
+  sourceName = null,
+  sourceUrl = null,
+  originalTitle = null,
+  originalHash,
+  category = 'other',
+}) {
+  if (!userId || !originalHash) return null;
+  const [created] = await db
+    .insert(posts)
+    .values({
+      userId,
+      sourceName,
+      sourceUrl,
+      originalTitle,
+      originalHash,
+      category,
+      status: 'rejected',
+    })
+    .returning()
+    .run();
+  return created;
 }
 
 // ---------------- Platform Admin Statistics ----------------

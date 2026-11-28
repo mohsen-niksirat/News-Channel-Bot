@@ -138,3 +138,67 @@ test('parseTelegramWebHtml: extracts multiple photos (album) and short video (.m
   assert.equal(items[0].videoUrl, 'https://cdn4.telesco.pe/file/demo_ai_model.mp4');
   assert.equal(isValidNewsVideoUrl(items[0].videoUrl), true);
 });
+
+test('harvestRssFeed: parses Atom <entry> feeds (The Verge / Hugging Face style) with <link href>, <summary>/<content>, <media:content>, and <img>', async () => {
+  const atomXml = `<?xml version="1.0" encoding="utf-8"?>
+  <feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+    <title>The Verge</title>
+    <entry>
+      <title>OpenAI launches next-gen reasoning model</title>
+      <link rel="alternate" type="text/html" href="https://www.theverge.com/2026/11/28/openai-next-gen-model?utm_source=atom" />
+      <summary>OpenAI has unveiled a faster reasoning model with improved coding accuracy.</summary>
+      <media:content url="https://cdn.vox-cdn.com/uploads/chorus_image/image/openai_hero.jpg" medium="image" />
+    </entry>
+    <entry>
+      <title>Hugging Face releases open multimodal weights</title>
+      <link href="https://huggingface.co/blog/open-multimodal-2026" />
+      <content type="html">&lt;p&gt;New open weights for vision-language tasks.&lt;/p&gt;&lt;img src="https://huggingface.co/datasets/blog/images/multimodal_banner.png" /&gt;</content>
+    </entry>
+  </feed>`;
+
+  let capturedOptions = null;
+  setMockFetch(async (_url, options) => {
+    capturedOptions = options;
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return atomXml;
+      },
+    };
+  });
+
+  const items = await harvestRssFeed('https://www.theverge.com/rss/index.xml', 'The Verge', 5);
+  setMockFetch(null);
+
+  assert.equal(items.length, 2);
+  assert.equal(items[0].sourceName, 'The Verge');
+  assert.equal(items[0].title, 'OpenAI launches next-gen reasoning model');
+  assert.equal(items[0].url, 'https://www.theverge.com/2026/11/28/openai-next-gen-model?utm_source=atom');
+  assert.equal(items[0].content.includes('faster reasoning model'), true);
+  assert.equal(items[0].imageUrl, 'https://cdn.vox-cdn.com/uploads/chorus_image/image/openai_hero.jpg');
+
+  assert.equal(items[1].title, 'Hugging Face releases open multimodal weights');
+  assert.equal(items[1].url, 'https://huggingface.co/blog/open-multimodal-2026');
+  assert.equal(items[1].content.includes('New open weights'), true);
+  assert.equal(items[1].imageUrl, 'https://huggingface.co/datasets/blog/images/multimodal_banner.png');
+
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal?.timeout === 'function') {
+    assert.ok(capturedOptions?.signal, 'fetch should receive an AbortSignal timeout');
+  }
+});
+
+test('isValidNewsImageUrl: rejects tiny icons, logos, gravatars, badges, and small thumbnail dimensions', () => {
+  assert.equal(isValidNewsImageUrl('https://techcrunch.com/wp-content/uploads/tc-logo.png'), false);
+  assert.equal(isValidNewsImageUrl('https://example.com/assets/brand-logo-dark.png'), false);
+  assert.equal(isValidNewsImageUrl('https://example.com/images/app-icon.png'), false);
+  assert.equal(isValidNewsImageUrl('https://secure.gravatar.com/avatar/1234567890.jpg'), false);
+  assert.equal(isValidNewsImageUrl('https://example.com/uploads/photo-32x32.png'), false);
+  assert.equal(isValidNewsImageUrl('https://example.com/uploads/photo-64x64.jpg'), false);
+  assert.equal(isValidNewsImageUrl('https://example.com/uploads/photo-100x100.jpg'), false);
+  assert.equal(isValidNewsImageUrl('https://example.com/uploads/photo-150x150.webp'), false);
+  assert.equal(isValidNewsImageUrl('https://example.com/images/verified-badge.png'), false);
+
+  // Genuine news image should still pass
+  assert.equal(isValidNewsImageUrl('https://cdn.vox-cdn.com/uploads/chorus_image/image/hero_1200x630.jpg'), true);
+});

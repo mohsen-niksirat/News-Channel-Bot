@@ -104,11 +104,11 @@ export default async function (input, ctx) {
       const draftOnly = !insideWindow || isQuiet;
 
       try {
-        // 1. If autoPublish is active and we are inside daytime/schedule window, flush up to 2 pending overnight drafts first
+        // 1. If autoPublish is active and we are inside daytime/schedule window, flush at most 1 pending overnight draft first
         let flushedDrafts = 0;
         if (u.autoPublish && u.channelId && !draftOnly) {
           const pendingDrafts = await getDraftPosts(u.tgId, 5);
-          for (const draft of pendingDrafts.slice(0, 2)) {
+          for (const draft of pendingDrafts.slice(0, 1)) {
             try {
               const postHtml = draft.formattedHtml || preparePostForPublishing({ post: draft, user: u });
               const sent = await sendRichPostSafe({
@@ -119,6 +119,7 @@ export default async function (input, ctx) {
                 videoUrl: draft.videoUrl,
                 buttons: null,
                 disableWebPagePreview: true,
+                disableNotification: (draft.importance || 3) < 5,
               });
               if (sent && sent.message_id) {
                 await markPostPublished(draft.id, sent.message_id);
@@ -132,7 +133,7 @@ export default async function (input, ctx) {
 
         // 2. Scan least-recently scanned sources in round-robin order
         console.log(`cron: calling runScanForUser for ${u.tgId} (insideWindow=${insideWindow}, isQuiet=${isQuiet}, draftOnly=${draftOnly}, flushedDrafts=${flushedDrafts})`);
-        await runScanForUser(u.tgId, null, { draftOnly, maxSources: 4, maxItems: 2 });
+        await runScanForUser(u.tgId, null, { draftOnly, skipDraftFlush: true, maxSources: 4, maxItems: 2 });
         console.log('cron: finished runScanForUser for', u.tgId);
         results.push({
           tgId: u.tgId,
