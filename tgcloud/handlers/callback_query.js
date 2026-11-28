@@ -542,20 +542,26 @@ export default async function (query) {
       });
     } catch {}
 
-    const report = await runHealthCheckForUser(from.id);
+    let reportHtml;
+    try {
+      const report = await runHealthCheckForUser(from.id);
+      reportHtml = report.html;
+    } catch (err) {
+      reportHtml = `❌ <b>خطا در اجرای تست سلامت کلیدها:</b>\n<code>${escHtml(err?.message || 'خطای ناشناخته')}</code>`;
+    }
 
     try {
       await api.editMessageText({
         chat_id: chatId,
         message_id: messageId,
-        text: report.html,
+        text: reportHtml,
         parse_mode: 'HTML',
         reply_markup: healthCheckKeyboard(),
       });
     } catch {
       await api.sendMessage({
         chat_id: chatId,
-        text: report.html,
+        text: reportHtml,
         parse_mode: 'HTML',
         reply_markup: healthCheckKeyboard(),
       });

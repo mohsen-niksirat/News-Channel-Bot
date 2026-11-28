@@ -10,6 +10,28 @@ import { aiKeys } from 'schema';
 import { getAiKeys, getCustomProviders } from 'lib/db';
 import { markKeyResult } from 'lib/ai_router';
 
+const KEY_CHECK_TIMEOUT_MS = 6000;
+const MAX_REPORT_HTML_LEN = 4000;
+
+function escHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function withTimeout(promise, ms = KEY_CHECK_TIMEOUT_MS) {
+  let timerId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => {
+      reject(new Error(`تایم‌اوت اتصال (بیش از ${Math.max(1, Math.round(ms / 1000))} ثانیه)`));
+    }, ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timerId !== undefined) clearTimeout(timerId);
+  });
+}
+
 function maskKey(key) {
   if (!key || key.length < 10) return '••••••••';
   return key.slice(0, 6) + '...' + key.slice(-4);
@@ -152,9 +174,10 @@ async function testCustomKey(keyRow, customProv) {
 }
 
 /**
- * Runs ALL key checks in parallel with Promise.allSettled
+ * Runs ALL key checks in parallel with Promise.allSettled and strict per-key timeout
  */
-export async function runHealthCheckForUser(userId) {
+export async function runHealthCheckForUser(userId, opts = {}) {
+  const timeoutMs = opts.timeoutMs || KEY_CHECK_TIMEOUT_MS;
   const keys = await getAiKeys(userId);
   const customProviders = await getCustomProviders(userId);
   const cpMap = new Map(customProviders.map((cp) => [cp.slug, cp]));
@@ -167,32 +190,34 @@ export async function runHealthCheckForUser(userId) {
     };
   }
 
-  // Run all tests in parallel!
+  // Run all tests in parallel with strict per-key Promise.race timeout!
   const testPromises = keys.map(async (k, index) => {
-    const prov = k.provider;
-    const masked = maskKey(k.apiKey);
-    const label = k.label || prov.toUpperCase();
+    const prov = k.provider || 'custom';
+    const masked = escHtml(maskKey(k.apiKey));
+    const label = escHtml(k.label || prov.toUpperCase());
 
     try {
-      let result = null;
+      let checkPromise;
       if (prov === 'gemini') {
-        result = await testGeminiKey(k.apiKey);
+        checkPromise = testGeminiKey(k.apiKey);
       } else if (prov === 'groq') {
-        result = await testGroqKey(k.apiKey);
+        checkPromise = testGroqKey(k.apiKey);
       } else if (prov === 'deepseek') {
-        result = await testDeepSeekKey(k.apiKey);
+        checkPromise = testDeepSeekKey(k.apiKey);
       } else if (prov.startsWith('c_')) {
         const cp = cpMap.get(prov);
-        result = await testCustomKey(k, cp);
+        checkPromise = testCustomKey(k, cp);
       } else {
-        result = await testCustomKey(k, { baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini' });
+        checkPromise = testCustomKey(k, { baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini' });
       }
+
+      const result = await withTimeout(checkPromise, timeoutMs);
 
       // Mark key active
       await db.update(aiKeys).set({ status: 'active', failureCount: 0 }).where(eq(aiKeys.id, k.id)).run().catch(() => {});
 
       const modelsText = result.models
-        .map((m) => `   ▫️ <code>${m.id}</code> — <i>${m.tag}</i>`)
+        .map((m) => `   ▫️ <code>${escHtml(m.id)}</code> — <i>${escHtml(m.tag)}</i>`)
         .join('\n');
 
       return {
@@ -204,7 +229,7 @@ export async function runHealthCheckForUser(userId) {
           `📋 <b>مدل‌های در دسترس:</b>\n${modelsText}`,
       };
     } catch (err) {
-      const errorMsg = err.message || 'خطای اتصال';
+      const errorMsg = (err && err.message ? err.message : 'خطای اتصال').slice(0, 120);
       if (errorMsg.includes('401') || errorMsg.includes('403')) {
         await db.update(aiKeys).set({ status: 'dead' }).where(eq(aiKeys.id, k.id)).run().catch(() => {});
       }
@@ -215,7 +240,7 @@ export async function runHealthCheckForUser(userId) {
         text:
           `🔴 <b>#${index + 1} ${label}</b> (<code>${masked}</code>)\n` +
           `⚠️ وضعیت: <b>خطا در برقراری ارتباط</b>\n` +
-          `❌ علت: <code>${errorMsg}</code>`,
+          `❌ علت: <code>${escHtml(errorMsg)}</code>`,
       };
     }
   });
@@ -224,7 +249,6 @@ export async function runHealthCheckForUser(userId) {
   const reports = settled.map((s) => s.value || { ok: false, text: 'خطا در ارزیابی' });
 
   const activeCount = reports.filter((r) => r.ok).length;
-  const reportsText = reports.map((r) => r.text).join('\n\n');
 
   const header =
     `🧪 <b>گزارش تست جامع سلامت کلیدها و مدل‌ها</b>\n` +
@@ -234,6 +258,23 @@ export async function runHealthCheckForUser(userId) {
   const footer =
     `\n━━━━━━━━━━━━━━━━━━━━\n` +
     `💡 <i>راهنما: برای کپی هر مدل روی نام آن ضربه بزنید. همچنین می‌توانید ترتیب اولویت کلیدها را با دکمه‌های ⬆️ و ⬇️ در منوی اصلی تنظیم نمایید.</i>`;
+
+  const maxBodyLen = MAX_REPORT_HTML_LEN - header.length - footer.length;
+  let reportsText = reports.map((r) => r.text).join('\n\n');
+  if (reportsText.length > maxBodyLen) {
+    const notice = '\n\n<i>... (بقیه گزارش به دلیل محدودیت طول پیام تلگرام خلاصه شد)</i>';
+    const included = [];
+    let currentLen = 0;
+    for (const r of reports) {
+      const sep = included.length > 0 ? '\n\n' : '';
+      if (currentLen + sep.length + r.text.length + notice.length > maxBodyLen) {
+        break;
+      }
+      included.push(r.text);
+      currentLen += sep.length + r.text.length;
+    }
+    reportsText = (included.length > 0 ? included.join('\n\n') : '') + notice;
+  }
 
   return {
     totalKeys: keys.length,
@@ -258,25 +299,27 @@ export async function runNightlyKeyHealthCheck(userId) {
   const cpMap = new Map(customProviders.map((cp) => [cp.slug, cp]));
   const statusChanges = [];
 
-  for (const k of keys) {
+  const checkTasks = keys.map(async (k) => {
     const prevStatus = k.status || 'active';
     let newStatus = prevStatus;
     let statusCode = 200;
     let errMsg = '';
 
     try {
+      let checkPromise;
       if (k.provider === 'gemini') {
-        await testGeminiKey(k.apiKey);
+        checkPromise = testGeminiKey(k.apiKey);
       } else if (k.provider === 'groq') {
-        await testGroqKey(k.apiKey);
+        checkPromise = testGroqKey(k.apiKey);
       } else if (k.provider === 'deepseek') {
-        await testDeepSeekKey(k.apiKey);
+        checkPromise = testDeepSeekKey(k.apiKey);
       } else if (k.provider && k.provider.startsWith('c_')) {
         const cp = cpMap.get(k.provider);
-        await testCustomKey(k, cp);
+        checkPromise = testCustomKey(k, cp);
       } else {
-        await testCustomKey(k, { baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini' });
+        checkPromise = testCustomKey(k, { baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini' });
       }
+      await withTimeout(checkPromise, KEY_CHECK_TIMEOUT_MS);
       await markKeyResult(k.id, true, 200);
       newStatus = 'active';
     } catch (err) {
@@ -305,7 +348,9 @@ export async function runNightlyKeyHealthCheck(userId) {
         error: errMsg,
       });
     }
-  }
+  });
+
+  await Promise.allSettled(checkTasks);
 
   if (statusChanges.length === 0) {
     return { changed: false, totalKeys: keys.length };
@@ -314,7 +359,7 @@ export async function runNightlyKeyHealthCheck(userId) {
   const lines = statusChanges.map((sc) => {
     const icon = sc.newStatus === 'active' ? '🟢' : sc.newStatus === 'cooldown' ? '🟡' : '🔴';
     const statusFa = sc.newStatus === 'active' ? 'فعال شد' : sc.newStatus === 'cooldown' ? 'در حال خنک‌سازی (429)' : 'غیرفعال / منقضی (Dead)';
-    return `${icon} <b>${sc.label}</b> (<code>${sc.masked}</code>): تغییر به <b>${statusFa}</b>${sc.error ? `\n   ⚠️ علت: <code>${sc.error.slice(0, 80)}</code>` : ''}`;
+    return `${icon} <b>${escHtml(sc.label)}</b> (<code>${escHtml(sc.masked)}</code>): تغییر به <b>${statusFa}</b>${sc.error ? `\n   ⚠️ علت: <code>${escHtml(sc.error.slice(0, 80))}</code>` : ''}`;
   }).join('\n\n');
 
   const report =

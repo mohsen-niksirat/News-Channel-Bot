@@ -553,13 +553,22 @@ export default async function (message) {
       parse_mode: 'HTML',
     });
 
-    const report = await runHealthCheckForUser(from.id);
-    await api.sendMessage({
-      chat_id: chat.id,
-      text: report.html,
-      parse_mode: 'HTML',
-      reply_markup: healthCheckKeyboard(),
-    });
+    try {
+      const report = await runHealthCheckForUser(from.id);
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: report.html,
+        parse_mode: 'HTML',
+        reply_markup: healthCheckKeyboard(),
+      });
+    } catch (err) {
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: `❌ <b>خطا در اجرای تست سلامت کلیدها:</b>\n<code>${escHtml(err?.message || 'خطای ناشناخته')}</code>`,
+        parse_mode: 'HTML',
+        reply_markup: healthCheckKeyboard(),
+      });
+    }
     return;
   }
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { db, resetMockDb, setMockFetch } from 'sdk';
 import { users, sources, customProviders, aiKeys, tokenUsage, posts } from 'schema';
 import { wipeUserData } from 'lib/db';
-import { runNightlyKeyHealthCheck } from 'lib/health_check';
+import { runHealthCheckForUser, runNightlyKeyHealthCheck } from 'lib/health_check';
 
 test('runNightlyKeyHealthCheck: transitions key status on 401, 429 and 200', async () => {
   resetMockDb();
@@ -125,4 +125,76 @@ test('wipeUserData: deletes all user records across all tables', async () => {
   assert.notEqual(other, null);
   const otherSources = await db.select().from(sources).where((r) => r.userId === 2).all();
   assert.equal(otherSources.length, 1);
+});
+
+test('runHealthCheckForUser: enforces per-key timeout, escapes HTML errors, and caps length <= 4000', async () => {
+  resetMockDb();
+
+  await db.insert(users).values({ id: 1, tgId: 2002, name: 'Tester' }).run();
+  await db.insert(customProviders).values({
+    id: 1,
+    userId: 1,
+    name: 'DeadProv',
+    slug: 'c_dead',
+    baseUrl: 'https://dead.example.com/v1',
+    defaultModel: 'test-model',
+  }).run();
+
+  await db.insert(aiKeys).values({
+    id: 1,
+    userId: 1,
+    provider: 'gemini',
+    label: 'FastKey',
+    apiKey: 'AIzaSy_fast_key_12345',
+    status: 'active',
+  }).run();
+
+  await db.insert(aiKeys).values({
+    id: 2,
+    userId: 1,
+    provider: 'c_dead',
+    label: 'HangingKey',
+    apiKey: 'sk_hang_key_12345',
+    status: 'active',
+  }).run();
+
+  await db.insert(aiKeys).values({
+    id: 3,
+    userId: 1,
+    provider: 'groq',
+    label: 'HtmlErrKey',
+    apiKey: 'gsk_html_err_12345',
+    status: 'active',
+  }).run();
+
+  setMockFetch(async (url, opts) => {
+    const auth = opts?.headers?.Authorization || '';
+    if (auth.includes('sk_hang_key')) {
+      // Never resolves
+      return new Promise(() => {});
+    }
+    if (auth.includes('gsk_html_err')) {
+      return {
+        ok: false,
+        status: 502,
+        text: async () => '<html><body>502 Bad Gateway & Error</body></html>',
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: 'ok' } }] }),
+    };
+  });
+
+  const start = Date.now();
+  const report = await runHealthCheckForUser(2002, { timeoutMs: 80 });
+  const elapsed = Date.now() - start;
+
+  assert.equal(report.totalKeys, 3);
+  assert.equal(report.activeKeys, 1);
+  assert.ok(elapsed < 1000, `Expected fast timeout completion, got ${elapsed}ms`);
+  assert.ok(report.html.includes('تایم‌اوت اتصال'), 'Expected timeout message for hanging key');
+  assert.ok(report.html.includes('&lt;html&gt;'), 'Expected HTML error body to be escaped');
+  assert.ok(report.html.length <= 4000, `Expected report <= 4000 chars, got ${report.html.length}`);
 });
