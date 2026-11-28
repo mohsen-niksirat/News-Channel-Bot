@@ -429,6 +429,7 @@ test('runScanForUser: updates lastScannedAt for round-robin rotation and flushes
     aiTitle: 'خبر شبانه در صف انتشار',
     aiSummary: 'خلاصه خبر شبانه',
     formattedHtml: '🔹 <b>خبر شبانه در صف انتشار</b>\n\nخلاصه خبر شبانه',
+    importance: 4,
     status: 'draft',
   }).run();
 
@@ -680,7 +681,7 @@ test('runScanForUser: sends loud notification for importance 5 and silent for im
       return { ok: true, status: 200, async text() { return ''; } };
     }
     aiCalls++;
-    const isBreaking = aiCalls === 1;
+    const isBreaking = aiCalls === 2;
     return {
       ok: true,
       status: 200,
@@ -689,9 +690,10 @@ test('runScanForUser: sends loud notification for importance 5 and silent for im
           choices: [{
             message: {
               content: JSON.stringify({
-                title: isBreaking ? 'خبر فوری کوانتومی' : 'بروزرسانی جزئی افزونه',
-                summary: isBreaking ? 'دستاورد بزرگ در رایانش کوانتومی.' : 'رفع باگ جزئی در افزونه.',
-                importance: isBreaking ? 5 : 3,
+                title: isBreaking ? 'خبر فوری کوانتومی' : 'بروزرسانی مهم افزونه',
+                summary: isBreaking ? 'دستاورد بزرگ در رایانش کوانتومی.' : 'انتشار نسخه جدید افزونه با قابلیت‌های کلیدی.',
+                importance: isBreaking ? 5 : 4,
+                viralScore: isBreaking ? 10 : 8,
                 category: 'tech',
                 isAd: false,
                 isOffTopic: false,
@@ -709,6 +711,6 @@ test('runScanForUser: sends loud notification for importance 5 and silent for im
 
   const channelMsgs = sentMessages.filter((m) => m.chat_id === '@notif_channel');
   assert.equal(channelMsgs.length, 2, 'Both posts should be published to channel');
-  assert.equal(channelMsgs[0].disable_notification, false, 'Importance 5 breaking news must be loud (disable_notification: false)');
-  assert.equal(channelMsgs[1].disable_notification, true, 'Importance 3 routine news must be silent (disable_notification: true)');
+  assert.equal(channelMsgs[0].disable_notification, true, 'Importance 4 routine news must be silent (disable_notification: true)');
+  assert.equal(channelMsgs[1].disable_notification, false, 'Importance 5 breaking news must be loud (disable_notification: false)');
 });

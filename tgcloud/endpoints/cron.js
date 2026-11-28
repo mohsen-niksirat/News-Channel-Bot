@@ -5,7 +5,8 @@ import { runScanForUser } from 'lib/scanner';
 import { isInsideScheduleWindow, isQuietNightHours, parseScheduleWindows } from 'lib/schedule';
 import { shouldPublishDailyDigestNow, sendDailyDigestForUser, hasDailyDigestPublishedToday } from 'lib/digest';
 import { runNightlyKeyHealthCheck } from 'lib/health_check';
-import { getDraftPosts, markPostPublished, getUserSources, addSource, updateUser, DEFAULT_GLOBAL_SOURCES } from 'lib/db';
+import { getDraftPosts, markPostPublished, getTodayPublishedStats, getUserSources, addSource, updateUser, DEFAULT_GLOBAL_SOURCES } from 'lib/db';
+import { evaluateEditorialDecision } from 'lib/editorial';
 import { sendRichPostSafe, preparePostForPublishing } from 'lib/rich_post';
 
 export default async function (input, ctx) {
@@ -108,8 +109,21 @@ export default async function (input, ctx) {
         let flushedDrafts = 0;
         if (u.autoPublish && u.channelId && !draftOnly) {
           const pendingDrafts = await getDraftPosts(u.tgId, 5);
+          const todayStats = await getTodayPublishedStats(u.tgId);
           for (const draft of pendingDrafts.slice(0, 1)) {
             try {
+              const decision = evaluateEditorialDecision({
+                item: draft,
+                importance: draft.importance,
+                viralScore: null,
+                todayStats,
+                user: u,
+                nowSec: Math.floor(Date.now() / 1000),
+              });
+              if (!decision.shouldPublish) {
+                console.log(`cron: skipping draft #${draft.id} (${decision.reason}, score=${decision.compositeScore}/${decision.requiredScore})`);
+                continue;
+              }
               const postHtml = draft.formattedHtml || preparePostForPublishing({ post: draft, user: u });
               const sent = await sendRichPostSafe({
                 chatId: u.channelId,

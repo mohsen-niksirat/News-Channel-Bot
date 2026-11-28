@@ -14,6 +14,9 @@ export const users = table('users', {
   routingPolicy:       text('routing_policy').default('fallback'), // 'fallback' | 'round_robin' | 'smart_router' | 'fusion'
   footerText:          text('footer_text').default('📢 @MyLeitner'),
   expandableQuotes:    boolean('expandable_quotes').default(true), // Use Bot API 10.3 expandable blockquotes
+  showSourceLink:      boolean('show_source_link').default(true),
+  maxPostsPerDay:      integer('max_posts_per_day').default(10),
+  minEditorialScore:   integer('min_editorial_score').default(7),
   toneProfile:         text('tone_profile').default('standard'),
   toneCustom:          text('tone_custom'),
   scheduleWindows:     text('schedule_windows'),

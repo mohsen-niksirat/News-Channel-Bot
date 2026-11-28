@@ -69,6 +69,7 @@ export function parseAiNewsJson(rawText) {
       summary: '',
       details: '',
       importance: null,
+      viralScore: null,
       category: null,
       isAd: false,
       isOffTopic: false,
@@ -122,6 +123,18 @@ export function parseAiNewsJson(rawText) {
             }
           }
 
+          let viralScore = null;
+          const rawViral = parsed.viralScore !== undefined ? parsed.viralScore : parsed.viral_score;
+          if (rawViral !== undefined && rawViral !== null) {
+            const vNum = parseInt(rawViral, 10);
+            if (!isNaN(vNum)) {
+              viralScore = Math.max(1, Math.min(10, vNum));
+            }
+          }
+          if (viralScore === null && importance !== null) {
+            viralScore = Math.max(1, Math.min(10, importance * 2));
+          }
+
           let category = null;
           if (parsed.category && typeof parsed.category === 'string') {
             const cleanCat = parsed.category.toLowerCase().trim();
@@ -146,6 +159,7 @@ export function parseAiNewsJson(rawText) {
             summary,
             details: detailsText,
             importance,
+            viralScore,
             category,
             isAd,
             isOffTopic,
@@ -176,6 +190,7 @@ export function parseAiNewsJson(rawText) {
       summary,
       details,
       importance: null,
+      viralScore: null,
       category: null,
       isAd: false,
       isOffTopic: false,

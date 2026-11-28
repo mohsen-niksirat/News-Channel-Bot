@@ -855,12 +855,60 @@ export default async function (query) {
 
   // 7. Channel Settings
   if (data === 'm:channel') {
+    const showSourceLabel = (user.showSourceLink === false || user.showSourceLink === 0) ? 'خاموش ❌' : 'روشن ✅';
+    const maxPostsLabel = user.maxPostsPerDay || 10;
     await api.sendMessage({
       chat_id: chatId,
-      text: `📢 <b>تنظیمات کانال اختصاصی شما:</b>\n\nکانال متصل: <b>${escHtml(user.channelId || 'تنظیم نشده')}</b>\nحالت انتشار: <b>${user.autoPublish ? 'خودکار 🚀' : 'دستی (صف بررسی) 📑'}</b>\nامضا و فوتر: <code>${escHtml(user.footerText)}</code>`,
+      text:
+        `📢 <b>تنظیمات کانال اختصاصی شما:</b>\n\n` +
+        `کانال متصل: <b>${escHtml(user.channelId || 'تنظیم نشده')}</b>\n` +
+        `حالت انتشار: <b>${user.autoPublish ? 'خودکار 🚀' : 'دستی (صف بررسی) 📑'}</b>\n` +
+        `نمایش منبع خبر: <b>${showSourceLabel}</b>\n` +
+        `سقف انتشار روزانه: <b>${maxPostsLabel} خبر</b>\n` +
+        `امضا و فوتر: <code>${escHtml(user.footerText || 'تنظیم‌نشده')}</code>`,
       parse_mode: 'HTML',
       reply_markup: channelSettingsKeyboard(user),
     });
+    return;
+  }
+
+  if (data === 'tog:show_source') {
+    const currentlyShown = user.showSourceLink !== false && user.showSourceLink !== 0;
+    const nextShow = !currentlyShown;
+    await updateUser(from.id, { showSourceLink: nextShow });
+    const updated = await getUser(from.id);
+    try {
+      await api.editMessageReplyMarkup({
+        chat_id: chatId,
+        message_id: messageId,
+        reply_markup: channelSettingsKeyboard(updated),
+      });
+      await api.answerCallbackQuery({
+        callback_query_id: query.id,
+        text: nextShow ? '🔗 نمایش منبع خبر روشن شد.' : '🔗 نمایش منبع خبر خاموش شد.',
+      });
+    } catch {}
+    return;
+  }
+
+  if (data === 'cycle:max_posts') {
+    const steps = [6, 10, 15, 20];
+    const currentMax = Number(user.maxPostsPerDay) || 10;
+    const idx = steps.indexOf(currentMax);
+    const nextMax = steps[(idx + 1) % steps.length];
+    await updateUser(from.id, { maxPostsPerDay: nextMax });
+    const updated = await getUser(from.id);
+    try {
+      await api.editMessageReplyMarkup({
+        chat_id: chatId,
+        message_id: messageId,
+        reply_markup: channelSettingsKeyboard(updated),
+      });
+      await api.answerCallbackQuery({
+        callback_query_id: query.id,
+        text: `📊 سقف انتشار روزانه روی ${nextMax} خبر تنظیم شد.`,
+      });
+    } catch {}
     return;
   }
 

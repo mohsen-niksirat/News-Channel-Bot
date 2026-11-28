@@ -80,10 +80,12 @@ export function buildBulletinPost({
   items = [],
   footerText = '📢 @MyLeitner',
   useExpandable = true,
+  showSourceLink = true,
 }) {
   const nowStr = new Date().toLocaleTimeString('fa-IR', { timeZone: 'Asia/Tehran', hour: '2-digit', minute: '2-digit' });
   const dateStr = new Date().toLocaleDateString('fa-IR', { timeZone: 'Asia/Tehran' });
   const safeTitle = escHtml(bulletinTitle || `🗞️ گزیده مهم‌ترین رویدادها (ساعت ${nowStr})`);
+  const includeSource = showSourceLink !== false && showSourceLink !== 0;
 
   let post = `<b>${safeTitle}</b>\n`;
   post += `📅 <i>${dateStr}</i>\n`;
@@ -100,7 +102,7 @@ export function buildBulletinPost({
     if (safeSummary) {
       post += `${safeSummary}\n`;
     }
-    if (link) {
+    if (includeSource && link) {
       post += `🔗 <a href="${link}">مطالعه متن کامل در ${safeSrc}</a>\n\n`;
     } else {
       post += `\n`;
@@ -523,7 +525,8 @@ export function preparePostForPublishing({ post, user, details = null }) {
 
   // 1. Guaranteed Bottom Section (Source Link + Tags + Divider + Footer)
   let bottom = '';
-  if (sourceUrl) {
+  const showSource = user?.showSourceLink !== false && user?.showSourceLink !== 0;
+  if (showSource && sourceUrl) {
     const validLink = normalizeButtonUrl(sourceUrl) || sourceUrl;
     bottom += `🔗 <a href="${validLink}">مطالعه متن کامل در ${escHtml(sourceName)}</a>\n\n`;
   }

@@ -1,0 +1,167 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evaluateEditorialDecision } from 'lib/editorial';
+import { preparePostForPublishing, buildBulletinPost } from 'lib/rich_post';
+import { parseAiNewsJson } from 'lib/tones';
+
+test('editorial: approves high-scoring item with media and primary source', () => {
+  const nowSec = 1700000000;
+  const res = evaluateEditorialDecision({
+    item: {
+      sourceName: 'OpenAI News',
+      sourceUrl: 'https://openai.com/news/gpt-5',
+      imageUrl: 'https://example.com/img.jpg',
+    },
+    importance: 4,
+    viralScore: 8,
+    todayStats: { totalToday: 2, lastPublishedAt: nowSec - 3600, bySource: {} },
+    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    nowSec,
+  });
+
+  // (4*2)*0.5 + 8*0.4 + 0.5 + 0.5 = 4 + 3.2 + 1 = 8.2
+  assert.equal(res.shouldPublish, true);
+  assert.equal(res.compositeScore, 8.2);
+  assert.equal(res.requiredScore, 7);
+  assert.equal(res.reason, 'approved');
+});
+
+test('editorial: blocks non-breaking item when daily cap is reached', () => {
+  const nowSec = 1700000000;
+  const res = evaluateEditorialDecision({
+    item: { sourceName: 'TechCrunch', imageUrl: 'https://example.com/a.jpg' },
+    importance: 4,
+    viralScore: 9,
+    todayStats: { totalToday: 10, lastPublishedAt: nowSec - 5000, bySource: {} },
+    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    nowSec,
+  });
+
+  assert.equal(res.shouldPublish, false);
+  assert.equal(res.reason, 'daily_cap_reached');
+});
+
+test('editorial: dynamic pacing raises requiredScore at 50% and 80% quota', () => {
+  const nowSec = 1700000000;
+
+  // At 50% (5/10), requiredScore = 7 + 1 = 8
+  const midDay = evaluateEditorialDecision({
+    item: { sourceName: 'RandomBlog' },
+    importance: 4,
+    viralScore: 8, // 4 + 3.2 = 7.2 < 8
+    todayStats: { totalToday: 5, lastPublishedAt: nowSec - 4000, bySource: {} },
+    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    nowSec,
+  });
+  assert.equal(midDay.requiredScore, 8);
+  assert.equal(midDay.shouldPublish, false);
+  assert.equal(midDay.reason, 'below_editorial_threshold');
+
+  // At 80% (8/10), requiredScore = 7 + 1.5 = 8.5
+  const lateDay = evaluateEditorialDecision({
+    item: { sourceName: 'OpenAI News', imageUrl: 'https://example.com/a.jpg' },
+    importance: 4,
+    viralScore: 8, // 4 + 3.2 + 0.5 + 0.5 = 8.2 < 8.5
+    todayStats: { totalToday: 8, lastPublishedAt: nowSec - 4000, bySource: {} },
+    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    nowSec,
+  });
+  assert.equal(lateDay.requiredScore, 8.5);
+  assert.equal(lateDay.shouldPublish, false);
+  assert.equal(lateDay.reason, 'below_editorial_threshold');
+});
+
+test('editorial: enforces per-source diversity cap (max 2 per source per day)', () => {
+  const nowSec = 1700000000;
+  const res = evaluateEditorialDecision({
+    item: { sourceName: 'Zoomit', imageUrl: 'https://example.com/a.jpg' },
+    importance: 4,
+    viralScore: 9,
+    todayStats: { totalToday: 3, lastPublishedAt: nowSec - 4000, bySource: { zoomit: 2 } },
+    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    nowSec,
+  });
+
+  assert.equal(res.shouldPublish, false);
+  assert.equal(res.reason, 'source_cap_reached');
+});
+
+test('editorial: enforces 45-minute (2700s) minimum spacing for non-breaking posts', () => {
+  const nowSec = 1700000000;
+  const res = evaluateEditorialDecision({
+    item: { sourceName: 'OpenAI News', imageUrl: 'https://example.com/a.jpg' },
+    importance: 4,
+    viralScore: 10,
+    todayStats: { totalToday: 1, lastPublishedAt: nowSec - 1200, bySource: {} },
+    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    nowSec,
+  });
+
+  assert.equal(res.shouldPublish, false);
+  assert.equal(res.reason, 'min_spacing');
+});
+
+test('editorial: breaking news (importance >= 5) overrides daily cap, source cap, and spacing', () => {
+  const nowSec = 1700000000;
+  const res = evaluateEditorialDecision({
+    item: { sourceName: 'Zoomit' },
+    importance: 5,
+    viralScore: 10,
+    todayStats: { totalToday: 12, lastPublishedAt: nowSec - 60, bySource: { zoomit: 5 } },
+    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    nowSec,
+  });
+
+  assert.equal(res.shouldPublish, true);
+  assert.equal(res.reason, 'breaking_override');
+});
+
+test('rich_post: showSourceLink=false hides source attribution in preparePostForPublishing & buildBulletinPost', () => {
+  const post = {
+    aiTitle: 'انتشار مدل جدید هوش مصنوعی',
+    aiSummary: 'این مدل سرعت و دقت بسیار بالایی دارد.',
+    sourceName: 'OpenAI News',
+    sourceUrl: 'https://openai.com/news/test',
+  };
+
+  const withSource = preparePostForPublishing({ post, user: { showSourceLink: true, footerText: '📢 @Test' } });
+  assert.ok(withSource.includes('مطالعه متن کامل در OpenAI News'));
+
+  const withoutSource = preparePostForPublishing({ post, user: { showSourceLink: false, footerText: '📢 @Test' } });
+  assert.equal(withoutSource.includes('مطالعه متن کامل'), false);
+  assert.equal(withoutSource.includes('https://openai.com/news/test'), false);
+
+  const withoutSourceZero = preparePostForPublishing({ post, user: { showSourceLink: 0, footerText: '📢 @Test' } });
+  assert.equal(withoutSourceZero.includes('مطالعه متن کامل'), false);
+
+  const bulletinWith = buildBulletinPost({
+    items: [post],
+    footerText: '📢 @Test',
+    showSourceLink: true,
+  });
+  assert.ok(bulletinWith.includes('مطالعه متن کامل در OpenAI News'));
+
+  const bulletinWithout = buildBulletinPost({
+    items: [post],
+    footerText: '📢 @Test',
+    showSourceLink: false,
+  });
+  assert.equal(bulletinWithout.includes('مطالعه متن کامل'), false);
+});
+
+test('tones: parseAiNewsJson extracts viralScore and defaults to importance * 2', () => {
+  const explicit = parseAiNewsJson(JSON.stringify({
+    title: 'تیتر تستی',
+    summary: 'خلاصه تستی',
+    importance: 4,
+    viralScore: 9,
+  }));
+  assert.equal(explicit.viralScore, 9);
+
+  const fallback = parseAiNewsJson(JSON.stringify({
+    title: 'تیتر تستی',
+    summary: 'خلاصه تستی',
+    importance: 3,
+  }));
+  assert.equal(fallback.viralScore, 6);
+});

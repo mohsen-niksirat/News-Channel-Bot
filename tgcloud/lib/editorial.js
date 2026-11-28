@@ -1,0 +1,172 @@
+/**
+ * Smart Editorial & Engagement Gatekeeper
+ * Evaluates whether a news item should be auto-published based on:
+ * - Weighted composite score (importance, viralScore, media & primary source bonuses)
+ * - Dynamic daily pacing (raises required score as daily quota fills)
+ * - Per-source diversity cap (max 2 published posts per source per day)
+ * - Minimum spacing between non-breaking posts (45 minutes)
+ * - Breaking news override (importance >= 5)
+ */
+
+const PRIMARY_TECH_SOURCES = [
+  'openai',
+  'google ai',
+  'blog.google',
+  'deepmind',
+  'anthropic',
+  'hugging face',
+  'huggingface',
+  'meta ai',
+  'nvidia',
+  'microsoft',
+  'techcrunch',
+  'the verge',
+  'theverge',
+  'ars technica',
+  'arstechnica',
+  'mit technology review',
+  'technologyreview',
+  'the decoder',
+  'the-decoder',
+  'venturebeat',
+  'marktechpost',
+  'wired',
+  'zoomit',
+];
+
+function hasRichMedia(item) {
+  if (!item) return false;
+  if (item.videoUrl || item.imageUrl) return true;
+  if (Array.isArray(item.imageUrls) && item.imageUrls.length > 0) return true;
+  if (Array.isArray(item.mediaUrls) && item.mediaUrls.length > 0) return true;
+  if (typeof item.mediaUrls === 'string') {
+    const trimmed = item.mediaUrls.trim();
+    if (trimmed.startsWith('[') && trimmed.length > 2) return true;
+  }
+  return false;
+}
+
+function isPrimaryTechSource(item) {
+  if (!item) return false;
+  const hay = `${item.sourceName || ''} ${item.sourceUrl || ''} ${item.url || ''}`.toLowerCase();
+  if (!hay.trim()) return false;
+  return PRIMARY_TECH_SOURCES.some((kw) => hay.includes(kw));
+}
+
+function getSourceCountToday(bySource, sourceName) {
+  if (!bySource || typeof bySource !== 'object' || !sourceName) return 0;
+  const key = String(sourceName).trim().toLowerCase();
+  if (typeof bySource[key] === 'number') return bySource[key];
+  if (typeof bySource[sourceName] === 'number') return bySource[sourceName];
+  for (const [k, v] of Object.entries(bySource)) {
+    if (k.trim().toLowerCase() === key && typeof v === 'number') {
+      return v;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Evaluates whether a candidate post should be published right now.
+ * @param {object} params
+ * @param {object} params.item - News item or draft post
+ * @param {number|null} params.importance - 1..5 editorial importance
+ * @param {number|null} params.viralScore - 1..10 engagement/viral potential
+ * @param {object} params.todayStats - { totalToday, lastPublishedAt, bySource }
+ * @param {object} params.user - User record with maxPostsPerDay, minEditorialScore
+ * @param {number} [params.nowSec] - Current unix timestamp in seconds
+ * @returns {{ shouldPublish: boolean, compositeScore: number, requiredScore: number, reason: string }}
+ */
+export function evaluateEditorialDecision({
+  item = {},
+  importance = null,
+  viralScore = null,
+  todayStats = {},
+  user = {},
+  nowSec = Math.floor(Date.now() / 1000),
+} = {}) {
+  const rawImp = importance !== null && importance !== undefined ? Number(importance) : Number(item?.importance);
+  const imp = Number.isFinite(rawImp) && rawImp >= 1 ? Math.min(5, Math.max(1, rawImp)) : 3;
+
+  const rawViral = viralScore !== null && viralScore !== undefined ? Number(viralScore) : NaN;
+  const viral = Number.isFinite(rawViral) && rawViral >= 1 ? Math.min(10, Math.max(1, rawViral)) : imp * 2;
+
+  const mediaBonus = hasRichMedia(item) ? 0.5 : 0;
+  const sourceBonus = isPrimaryTechSource(item) ? 0.5 : 0;
+
+  const rawComposite = (imp * 2) * 0.5 + viral * 0.4 + mediaBonus + sourceBonus;
+  const compositeScore = Math.round(Math.min(10, Math.max(1, rawComposite)) * 100) / 100;
+
+  const maxPostsPerDay = Number(user?.maxPostsPerDay) > 0 ? Number(user.maxPostsPerDay) : 10;
+  const baseMinScore = Number(user?.minEditorialScore) > 0 ? Number(user.minEditorialScore) : 7;
+
+  const totalToday = Number(todayStats?.totalToday) || 0;
+  const ratio = maxPostsPerDay > 0 ? totalToday / maxPostsPerDay : 0;
+
+  let requiredScore = baseMinScore;
+  if (ratio >= 0.8) {
+    requiredScore += 1.5;
+  } else if (ratio >= 0.5) {
+    requiredScore += 1;
+  }
+  requiredScore = Math.round(requiredScore * 100) / 100;
+
+  // Breaking news (importance >= 5) bypasses daily cap, per-source cap, and spacing
+  if (imp >= 5) {
+    return {
+      shouldPublish: true,
+      compositeScore,
+      requiredScore,
+      reason: 'breaking_override',
+    };
+  }
+
+  // 1. Daily budget cap
+  if (totalToday >= maxPostsPerDay) {
+    return {
+      shouldPublish: false,
+      compositeScore,
+      requiredScore,
+      reason: 'daily_cap_reached',
+    };
+  }
+
+  // 2. Per-source diversity cap (max 2 per source per day)
+  const sourceCount = getSourceCountToday(todayStats?.bySource, item?.sourceName);
+  if (sourceCount >= 2) {
+    return {
+      shouldPublish: false,
+      compositeScore,
+      requiredScore,
+      reason: 'source_cap_reached',
+    };
+  }
+
+  // 3. Minimum 45-minute (2700s) spacing between non-breaking posts
+  const lastPublishedAt = Number(todayStats?.lastPublishedAt) || 0;
+  if (lastPublishedAt > 0 && nowSec - lastPublishedAt < 2700) {
+    return {
+      shouldPublish: false,
+      compositeScore,
+      requiredScore,
+      reason: 'min_spacing',
+    };
+  }
+
+  // 4. Dynamic editorial score threshold
+  if (compositeScore < requiredScore) {
+    return {
+      shouldPublish: false,
+      compositeScore,
+      requiredScore,
+      reason: 'below_editorial_threshold',
+    };
+  }
+
+  return {
+    shouldPublish: true,
+    compositeScore,
+    requiredScore,
+    reason: 'approved',
+  };
+}

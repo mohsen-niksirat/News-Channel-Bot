@@ -25,6 +25,75 @@ export const DEFAULT_GLOBAL_SOURCES = [
   { name: 'GadgetNews', type: 'rss', urlOrHandle: 'https://gadgetnews.net/feed/', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
   { name: '@AiNewsChannel', type: 'telegram', urlOrHandle: '@AiNewsChannel', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
   { name: '@rss_ai_ir', type: 'telegram', urlOrHandle: '@rss_ai_ir', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  // Curated Persian Tech/AI Telegram Channels (from tgexplorer)
+  { name: 'دیجیاتو', type: 'telegram', urlOrHandle: '@digiato', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'تکنولایف', type: 'telegram', urlOrHandle: '@technolife', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'گجت نیوز', type: 'telegram', urlOrHandle: '@gadgetnews', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'هوش مصنوعی | AI', type: 'telegram', urlOrHandle: '@AI_University', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'ArchiveTel', type: 'telegram', urlOrHandle: '@ArchiveTell', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'هوش مصنوعی | یادگیری ماشین | علم داده', type: 'telegram', urlOrHandle: '@ai_tv', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'APPXA', type: 'telegram', urlOrHandle: '@appxa', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'هوش مصنوعی و تکنولوژی | آیدین داریان', type: 'telegram', urlOrHandle: '@brandUpp', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'DevTwitter | توییت برنامه نویسی', type: 'telegram', urlOrHandle: '@devtwitter', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'هوش نو | AI', type: 'telegram', urlOrHandle: '@hoosheno_com', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'آقای هوش مصنوعی', type: 'telegram', urlOrHandle: '@mraiir', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'اتومیشن و هوش مصنوعی (n8n)', type: 'telegram', urlOrHandle: '@n8n_files', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'One-api.ir | وان سرویس', type: 'telegram', urlOrHandle: '@one_apis', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'روید بِست | تکنولوژی و هوش مصنوعی', type: 'telegram', urlOrHandle: '@roidbest', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'یک برنامه نویس تنبل', type: 'telegram', urlOrHandle: '@theraymonddev', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'AI for free', type: 'telegram', urlOrHandle: '@ai4free', lang: 'fa', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  // Curated English Tech/AI/Science Telegram Channels (from tgexplorer)
+  { name: 'GitHub Community', type: 'telegram', urlOrHandle: '@github', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'JavaScript', type: 'telegram', urlOrHandle: '@javascript', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Google', type: 'telegram', urlOrHandle: '@google', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Microsoft', type: 'telegram', urlOrHandle: '@microsoft', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Tech News', type: 'telegram', urlOrHandle: '@technews', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'SpaceX', type: 'telegram', urlOrHandle: '@spacex', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Science', type: 'telegram', urlOrHandle: '@science', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Nature', type: 'telegram', urlOrHandle: '@nature', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Astronomy', type: 'telegram', urlOrHandle: '@astronomy', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Physics', type: 'telegram', urlOrHandle: '@physics', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Biology', type: 'telegram', urlOrHandle: '@biology', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Chemistry', type: 'telegram', urlOrHandle: '@chemistry', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Lex Fridman', type: 'telegram', urlOrHandle: '@lexfridman', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'The Verge (TG)', type: 'telegram', urlOrHandle: '@verge', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Quanta Magazine', type: 'telegram', urlOrHandle: '@quantamag', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Scientific American', type: 'telegram', urlOrHandle: '@scientificamerican', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Rocket Lab', type: 'telegram', urlOrHandle: '@rocketlab', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Hugging Face (TG)', type: 'telegram', urlOrHandle: '@huggingface', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Go (Golang)', type: 'telegram', urlOrHandle: '@golang', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Figma', type: 'telegram', urlOrHandle: '@figma', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Gizmodo', type: 'telegram', urlOrHandle: '@gizmodo', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'NASA APOD', type: 'telegram', urlOrHandle: '@nasa_apod', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Telegram Tips', type: 'telegram', urlOrHandle: '@telegramtips', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Pavel Durov', type: 'telegram', urlOrHandle: '@durov', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Telegram News', type: 'telegram', urlOrHandle: '@telegram', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'StackOverflow', type: 'telegram', urlOrHandle: '@stackoverflow', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Linux Foundation', type: 'telegram', urlOrHandle: '@linuxfoundation', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Xiaomi Global News', type: 'telegram', urlOrHandle: '@xiaomi', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Qualcomm', type: 'telegram', urlOrHandle: '@qualcomm', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Unfiltered AI (ISRA)', type: 'telegram', urlOrHandle: '@AiwithISRA', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'AI Tools & Prompts', type: 'telegram', urlOrHandle: '@Best_AI_tools', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Daily Writeups', type: 'telegram', urlOrHandle: '@Daily_Writeups', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'DevZoneX', type: 'telegram', urlOrHandle: '@DevZoneX_channel', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'DevsDoCode', type: 'telegram', urlOrHandle: '@DevsDoCode', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Ethio Coders', type: 'telegram', urlOrHandle: '@Ethio_Coders_channel', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Programmer', type: 'telegram', urlOrHandle: '@Freelancer', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'AI Agents', type: 'telegram', urlOrHandle: '@GPT3_Demos', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'NeuralZone | AI Apps', type: 'telegram', urlOrHandle: '@NeuralZone', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Prompt | AI News', type: 'telegram', urlOrHandle: '@Prompt', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'APMIX.AI', type: 'telegram', urlOrHandle: '@apmix_ai', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Artificial Intelligence', type: 'telegram', urlOrHandle: '@artificial_intelligence_in', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Code Stars', type: 'telegram', urlOrHandle: '@code_stars', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Curious Scan', type: 'telegram', urlOrHandle: '@curiousscan', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Generative AI', type: 'telegram', urlOrHandle: '@generativeai_gpt', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'GitHub Repos', type: 'telegram', urlOrHandle: '@github_repos', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Developer Hub', type: 'telegram', urlOrHandle: '@merntech', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'haxshadow', type: 'telegram', urlOrHandle: '@mr0rh', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Mr ChatGPT', type: 'telegram', urlOrHandle: '@mrchatgpt_ir', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Programming Resources', type: 'telegram', urlOrHandle: '@pythony', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'WABetaInfo', type: 'telegram', urlOrHandle: '@wabetainfo', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
+  { name: 'Telegram Contests', type: 'telegram', urlOrHandle: '@contest', lang: 'en', category: 'tech', categories: DEFAULT_SOURCE_CATEGORIES },
 ];
 
 export async function getOrCreateUser(tgUser) {
@@ -528,6 +597,49 @@ export async function getRecentPosts(userId, hours = 48, limit = 100) {
     .orderBy(desc(posts.id))
     .limit(limit)
     .all();
+}
+
+export async function getTodayPublishedStats(userId, nowSec = Math.floor(Date.now() / 1000)) {
+  const u = await getUser(userId);
+  const targetId = u ? u.id : userId;
+  // Asia/Tehran is UTC+3:30 (12600s)
+  const tehranOffset = 12600;
+  const tehranNow = nowSec + tehranOffset;
+  const tehranDayStartSec = tehranNow - (tehranNow % 86400) - tehranOffset;
+
+  const rows = await db
+    .select({
+      id: posts.id,
+      sourceName: posts.sourceName,
+      publishedAt: posts.publishedAt,
+    })
+    .from(posts)
+    .where(
+      and(
+        or(eq(posts.userId, userId), eq(posts.userId, targetId)),
+        eq(posts.status, 'published'),
+        gte(posts.publishedAt, tehranDayStartSec)
+      )
+    )
+    .all();
+
+  let lastPublishedAt = 0;
+  const bySource = {};
+  for (const row of rows) {
+    if (row.publishedAt && row.publishedAt > lastPublishedAt) {
+      lastPublishedAt = row.publishedAt;
+    }
+    const srcKey = (row.sourceName || '').trim().toLowerCase();
+    if (srcKey) {
+      bySource[srcKey] = (bySource[srcKey] || 0) + 1;
+    }
+  }
+
+  return {
+    totalToday: rows.length,
+    lastPublishedAt,
+    bySource,
+  };
 }
 
 export async function saveRejectedPostHash({

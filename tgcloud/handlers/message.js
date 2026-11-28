@@ -473,12 +473,16 @@ export default async function (message) {
 
   // 5. AI Settings Command
   if (text === '/channel' || text === '📢 تنظیمات کانال' || text === '📢 تنظیمات کانال و امضا') {
+    const showSourceLabel = (user.showSourceLink === false || user.showSourceLink === 0) ? 'خاموش ❌' : 'روشن ✅';
+    const maxPostsLabel = user.maxPostsPerDay || 10;
     await api.sendMessage({
       chat_id: chat.id,
       text:
         `📢 <b>تنظیمات کانال اختصاصی شما:</b>\n\n` +
         `کانال متصل: <b>${escHtml(user.channelId || 'تنظیم نشده')}</b>\n` +
         `حالت انتشار: <b>${user.autoPublish ? 'خودکار 🚀' : 'دستی (صف بررسی) 📑'}</b>\n` +
+        `نمایش منبع خبر: <b>${showSourceLabel}</b>\n` +
+        `سقف انتشار روزانه: <b>${maxPostsLabel} خبر</b>\n` +
         `امضا و فوتر: <code>${escHtml(user.footerText || 'تنظیم‌نشده')}</code>\n\n` +
         `<i>برای تغییر وضعیت انتشار به دستی (صف بررسی) یا بالعکس، دکمه زیر را لمس کنید:</i>`,
       parse_mode: 'HTML',

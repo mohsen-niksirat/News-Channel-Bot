@@ -20,9 +20,12 @@ import {
   saveDraftPost,
   getDraftPosts,
   markPostPublished,
+  markPostRejected,
   getRecentPosts,
+  getTodayPublishedStats,
   saveRejectedPostHash,
 } from 'lib/db';
+import { evaluateEditorialDecision } from 'lib/editorial';
 import { isLikelyAdOrSpam, isDuplicateOfRecentPosts } from 'lib/dedup';
 import { harvestTelegramChannel, harvestRssFeed, extractArticleMedia } from 'lib/harvester';
 import { generateNewsRewrite } from 'lib/ai_router';
@@ -204,9 +207,22 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
     if (!canAutoPublish) return 0;
     const queuedDrafts = await getDraftPosts(userId, 10);
     if (!queuedDrafts || queuedDrafts.length === 0) return 0;
+    const todayStats = await getTodayPublishedStats(userId);
     let flushed = 0;
     for (const draft of queuedDrafts.slice(0, maxFlush)) {
       try {
+        const decision = evaluateEditorialDecision({
+          item: draft,
+          importance: draft.importance,
+          viralScore: null,
+          todayStats,
+          user,
+          nowSec: Math.floor(Date.now() / 1000),
+        });
+        if (!decision.shouldPublish) {
+          console.log(`[Scanner] Skipping queued draft #${draft.id} (${decision.reason}, score=${decision.compositeScore}/${decision.requiredScore})`);
+          continue;
+        }
         const postHtml = draft.formattedHtml || preparePostForPublishing({ post: draft, user });
         const sent = await sendRichPostSafe({
           chatId: user.channelId,
@@ -220,6 +236,10 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
         });
         if (sent && sent.message_id) {
           await markPostPublished(draft.id, sent.message_id);
+          todayStats.totalToday += 1;
+          todayStats.lastPublishedAt = Math.floor(Date.now() / 1000);
+          const srcKey = (draft.sourceName || '').trim().toLowerCase();
+          if (srcKey) todayStats.bySource[srcKey] = (todayStats.bySource[srcKey] || 0) + 1;
           flushed++;
         }
       } catch (flushErr) {
@@ -253,6 +273,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
     let publishedCount = 0;
     const toneAppendix = getToneSystemPrompt(user);
     const baseSystemPrompt = 'تو یک روزنامه‌نگار و نویسنده خلاق اخبار هستی. متن را روان، شیوا، فارسی و جذاب بنویس.' + toneAppendix;
+    const todayStats = await getTodayPublishedStats(userId);
 
     for (const item of candidateItems) {
       const prompt = `شما سردبیر حرفه‌ای کانال تلگرام هستید. خبر زیر را به یک پست جذاب ژورنالی تلگرام تبدیل کن:
@@ -268,11 +289,12 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   "whyItMatters": "یک جمله کوتاه فارسی درباره اینکه چرا این خبر مهم است",
   "tags": ["#هوش_مصنوعی", "#OpenAI"],
   "importance": 4,
+  "viralScore": 8,
   "category": "tech",
   "isAd": false,
   "isOffTopic": false
 }
-(importance یک عدد صحیح بین ۱ تا ۵ است. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. tags آرایه‌ای شامل ۲ تا ۴ هشتگ مرتبط است. اگر متن تبلیغ، اسپم یا معرفی فیلترشکن است isAd را true و اگر بی‌ربط به اخبار فناوری/معتبر مانند قیمت طلا یا مطالب زرد است isOffTopic را true قرار بده. مهم: خلاصه و نکات باید فشرده و گیرا باشند تا بدون بریدگی در پست تصویری تلگرام قرار گیرند)`;
+(importance یک عدد صحیح بین ۱ تا ۵ است. viralScore یک عدد صحیح بین ۱ تا ۱۰ است که میزان جذابیت، تازگی و پتانسیل وایرال شدن برای جذب مخاطب را نشان می‌دهد. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. tags آرایه‌ای شامل ۲ تا ۴ هشتگ مرتبط است. اگر متن تبلیغ، اسپم یا معرفی فیلترشکن است isAd را true و اگر بی‌ربط به اخبار فناوری/معتبر مانند قیمت طلا یا مطالب زرد است isOffTopic را true قرار بده. مهم: خلاصه و نکات باید فشرده و گیرا باشند تا بدون بریدگی در پست تصویری تلگرام قرار گیرند)`;
 
       try {
         const aiRes = await generateNewsRewrite({
@@ -376,18 +398,37 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
         // Auto-Publish (only if enabled, channel is set, and NOT in draftOnly mode)
         const canAutoPublish = user.autoPublish && user.channelId && !draftOnly;
         if (canAutoPublish) {
-          const sent = await sendRichPostSafe({
-            chatId: user.channelId,
-            postHtml: formattedHtml,
-            imageUrl: item.imageUrl,
-            imageUrls: item.imageUrls,
-            videoUrl: item.videoUrl,
-            buttons: null,
-            disableWebPagePreview: true,
-            disableNotification: (importance || 3) < 5,
+          const decision = evaluateEditorialDecision({
+            item,
+            importance,
+            viralScore: parsed.viralScore,
+            todayStats,
+            user,
+            nowSec: Math.floor(Date.now() / 1000),
           });
-          if (sent && sent.message_id) {
-            await markPostPublished(saved.id, sent.message_id);
+          if (!decision.shouldPublish) {
+            console.log(`[Scanner] Editorial gate blocked "${aiTitle}" (${decision.reason}, score=${decision.compositeScore}/${decision.requiredScore})`);
+            if (decision.compositeScore < 5.5) {
+              await markPostRejected(saved.id);
+            }
+          } else {
+            const sent = await sendRichPostSafe({
+              chatId: user.channelId,
+              postHtml: formattedHtml,
+              imageUrl: item.imageUrl,
+              imageUrls: item.imageUrls,
+              videoUrl: item.videoUrl,
+              buttons: null,
+              disableWebPagePreview: true,
+              disableNotification: (importance || 3) < 5,
+            });
+            if (sent && sent.message_id) {
+              await markPostPublished(saved.id, sent.message_id);
+              todayStats.totalToday += 1;
+              todayStats.lastPublishedAt = Math.floor(Date.now() / 1000);
+              const srcKey = (item.sourceName || '').trim().toLowerCase();
+              if (srcKey) todayStats.bySource[srcKey] = (todayStats.bySource[srcKey] || 0) + 1;
+            }
           }
         }
       } catch (aiErr) {
@@ -438,11 +479,12 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   "whyItMatters": "یک جمله کوتاه فارسی درباره اهمیت خبر",
   "tags": ["#هوش_مصنوعی", "#فناوری"],
   "importance": 3,
+  "viralScore": 7,
   "category": "tech",
   "isAd": false,
   "isOffTopic": false
 }
-(importance یک عدد صحیح بین ۱ تا ۵ است. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ/اسپم است isAd را true و اگر بی‌ربط است isOffTopic را true قرار بده)`;
+(importance یک عدد صحیح بین ۱ تا ۵ است. viralScore یک عدد صحیح بین ۱ تا ۱۰ است که میزان جذابیت، تازگی و پتانسیل وایرال شدن برای جذب مخاطب را نشان می‌دهد. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ/اسپم است isAd را true و اگر بی‌ربط است isOffTopic را true قرار بده)`;
 
     try {
       const aiRes = await generateNewsRewrite({
@@ -554,24 +596,38 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
     bulletinTitle: `🗞️ گزیده مهم‌ترین رویدادها (ساعت ${nowHour})`,
     items: processedItems,
     footerText: user.footerText || (user.channelId ? `📢 کانال خبر : ${user.channelId}\n📢 کانال مرجع: @MyLeitner` : '📢 کانال خبر : @theNews_Persian\n📢 کانال مرجع: @MyLeitner'),
+    showSourceLink: user.showSourceLink !== false && user.showSourceLink !== 0,
   });
 
   // If autoPublish is ON and not in draftOnly mode, publish bulletin post to the channel
   const canAutoPublish = user.autoPublish && user.channelId && !draftOnly;
   if (canAutoPublish) {
     const maxImportance = processedItems.reduce((m, it) => Math.max(m, it.importance || 3), 3);
-    const sent = await sendRichPostSafe({
-      chatId: user.channelId,
-      postHtml: bulletinHtml,
-      buttons: null,
-      disableWebPagePreview: true,
-      disableNotification: maxImportance < 5,
+    const todayStats = await getTodayPublishedStats(userId);
+    const decision = evaluateEditorialDecision({
+      item: processedItems[0] || {},
+      importance: maxImportance,
+      viralScore: maxImportance * 2,
+      todayStats,
+      user,
+      nowSec: Math.floor(Date.now() / 1000),
     });
+    if (decision.shouldPublish) {
+      const sent = await sendRichPostSafe({
+        chatId: user.channelId,
+        postHtml: bulletinHtml,
+        buttons: null,
+        disableWebPagePreview: true,
+        disableNotification: maxImportance < 5,
+      });
 
-    if (sent && sent.message_id) {
-      for (const pid of savedPostIds) {
-        await markPostPublished(pid, sent.message_id);
+      if (sent && sent.message_id) {
+        for (const pid of savedPostIds) {
+          await markPostPublished(pid, sent.message_id);
+        }
       }
+    } else {
+      console.log(`[Scanner] Editorial gate blocked bulletin (${decision.reason}, score=${decision.compositeScore}/${decision.requiredScore})`);
     }
   }
 

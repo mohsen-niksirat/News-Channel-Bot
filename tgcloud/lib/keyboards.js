@@ -345,6 +345,8 @@ export function channelSettingsKeyboard(user) {
   const modeText = modeLabels[user.publishMode || 'smart'] || '⚡ حالت هوشمند';
   const windows = parseScheduleWindows(user?.scheduleWindows);
   const schedCount = windows ? `${windows.length} زمان فعال` : 'همیشه';
+  const showSource = user?.showSourceLink !== false && user?.showSourceLink !== 0;
+  const maxPosts = user?.maxPostsPerDay || 10;
 
   return {
     inline_keyboard: [
@@ -353,6 +355,12 @@ export function channelSettingsKeyboard(user) {
       ],
       [
         { text: `🚀 انتشار خودکار: ${autoIcon}`, callback_data: 'tog:autopub' },
+      ],
+      [
+        { text: `🔗 نمایش منبع خبر: ${showSource ? 'روشن ✅' : 'خاموش ❌'}`, callback_data: 'tog:show_source' },
+      ],
+      [
+        { text: `📊 سقف انتشار روزانه: ${maxPosts} خبر`, callback_data: 'cycle:max_posts' },
       ],
       [
         { text: `⏱️ ساعات انتشار: ${schedCount}`, callback_data: 'm:schedule' },
