@@ -34,16 +34,28 @@ const PRIMARY_TECH_SOURCES = [
   'zoomit',
 ];
 
-function hasRichMedia(item) {
-  if (!item) return false;
-  if (item.videoUrl || item.imageUrl) return true;
-  if (Array.isArray(item.imageUrls) && item.imageUrls.length > 0) return true;
-  if (Array.isArray(item.mediaUrls) && item.mediaUrls.length > 0) return true;
-  if (typeof item.mediaUrls === 'string') {
+function getMediaRichnessBonus(item) {
+  if (!item) return 0;
+  if (item.videoUrl) return 0.75; // Short video has highest stop-rate in Telegram Explore ("For You")
+  let photoCount = 0;
+  if (Array.isArray(item.imageUrls) && item.imageUrls.length > 0) {
+    photoCount = item.imageUrls.length;
+  } else if (Array.isArray(item.mediaUrls) && item.mediaUrls.length > 0) {
+    photoCount = item.mediaUrls.length;
+  } else if (typeof item.mediaUrls === 'string') {
     const trimmed = item.mediaUrls.trim();
-    if (trimmed.startsWith('[') && trimmed.length > 2) return true;
+    if (trimmed.startsWith('[') && trimmed.length > 2) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) photoCount = parsed.length;
+      } catch {
+        photoCount = 1;
+      }
+    }
   }
-  return false;
+  if (photoCount >= 2) return 0.6; // Multi-photo album
+  if (photoCount === 1 || item.imageUrl) return 0.5; // Single cover photo
+  return 0;
 }
 
 function isPrimaryTechSource(item) {
@@ -91,17 +103,18 @@ export function evaluateEditorialDecision({
   const rawViral = viralScore !== null && viralScore !== undefined ? Number(viralScore) : NaN;
   const viral = Number.isFinite(rawViral) && rawViral >= 1 ? Math.min(10, Math.max(1, rawViral)) : imp * 2;
 
-  const mediaBonus = hasRichMedia(item) ? 0.5 : 0;
-  const sourceBonus = isPrimaryTechSource(item) ? 0.5 : 0;
-
-  const rawComposite = (imp * 2) * 0.5 + viral * 0.4 + mediaBonus + sourceBonus;
-  const compositeScore = Math.round(Math.min(10, Math.max(1, rawComposite)) * 100) / 100;
-
   const maxPostsPerDay = Number(user?.maxPostsPerDay) > 0 ? Number(user.maxPostsPerDay) : 10;
   const baseMinScore = Number(user?.minEditorialScore) > 0 ? Number(user.minEditorialScore) : 7;
 
   const totalToday = Number(todayStats?.totalToday) || 0;
   const ratio = maxPostsPerDay > 0 ? totalToday / maxPostsPerDay : 0;
+
+  const mediaBonus = getMediaRichnessBonus(item);
+  const textOnlyExplorePenalty = mediaBonus === 0 && ratio >= 0.5 ? -0.5 : 0;
+  const sourceBonus = isPrimaryTechSource(item) ? 0.5 : 0;
+
+  const rawComposite = (imp * 2) * 0.5 + viral * 0.4 + mediaBonus + textOnlyExplorePenalty + sourceBonus;
+  const compositeScore = Math.round(Math.min(10, Math.max(1, rawComposite)) * 100) / 100;
 
   let requiredScore = baseMinScore;
   if (ratio >= 0.8) {

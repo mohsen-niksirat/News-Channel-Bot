@@ -195,3 +195,74 @@ test('tones: parseAiNewsJson extracts viralScore and defaults to importance * 2'
   }));
   assert.equal(fallback.viralScore, 6);
 });
+
+test('editorial: Explore visual richness bonuses (video > album > photo) and text-only quota penalty', () => {
+  const nowSec = 1700000000;
+  const baseParams = {
+    importance: 4,
+    viralScore: 8,
+    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    nowSec,
+  };
+
+  // Early day (totalToday: 1): video (+0.75) > album (+0.6) > single photo (+0.5) > text-only (0)
+  const videoRes = evaluateEditorialDecision({
+    ...baseParams,
+    item: { sourceName: 'RandomBlog', videoUrl: 'https://cdn.example.com/demo.mp4' },
+    todayStats: { totalToday: 1, lastPublishedAt: nowSec - 4000, bySource: {} },
+  });
+  const albumRes = evaluateEditorialDecision({
+    ...baseParams,
+    item: { sourceName: 'RandomBlog', imageUrls: ['https://ex.com/1.jpg', 'https://ex.com/2.jpg'] },
+    todayStats: { totalToday: 1, lastPublishedAt: nowSec - 4000, bySource: {} },
+  });
+  const photoRes = evaluateEditorialDecision({
+    ...baseParams,
+    item: { sourceName: 'RandomBlog', imageUrl: 'https://ex.com/1.jpg' },
+    todayStats: { totalToday: 1, lastPublishedAt: nowSec - 4000, bySource: {} },
+  });
+  const textEarlyRes = evaluateEditorialDecision({
+    ...baseParams,
+    item: { sourceName: 'RandomBlog' },
+    todayStats: { totalToday: 1, lastPublishedAt: nowSec - 4000, bySource: {} },
+  });
+
+  assert.equal(videoRes.compositeScore, 7.95);
+  assert.equal(albumRes.compositeScore, 7.8);
+  assert.equal(photoRes.compositeScore, 7.7);
+  assert.equal(textEarlyRes.compositeScore, 7.2);
+  assert.ok(videoRes.compositeScore > albumRes.compositeScore);
+  assert.ok(albumRes.compositeScore > photoRes.compositeScore);
+  assert.ok(photoRes.compositeScore > textEarlyRes.compositeScore);
+
+  // Late day (>= 50% quota): text-only gets -0.5 penalty so visual posts win Explore slots
+  const textLateRes = evaluateEditorialDecision({
+    ...baseParams,
+    item: { sourceName: 'RandomBlog' },
+    todayStats: { totalToday: 5, lastPublishedAt: nowSec - 4000, bySource: {} },
+  });
+  assert.equal(textLateRes.compositeScore, 6.7);
+});
+
+test('rich_post: renders discussionPrompt cleanly before tags/divider and keeps media caption <= 1024 chars', () => {
+  const html = preparePostForPublishing({
+    post: {
+      aiTitle: 'معرفی مدل جدید هوش مصنوعی',
+      aiSummary: 'این مدل با دقت بالا و مصرف منابع کمتر منتشر شد.',
+      whyItMatters: 'اجرای مدل‌های قدرتمند روی لپ‌تاپ ممکن می‌شود.',
+      discussionPrompt: 'آیا به نظرتان مدل‌های محلی جایگزین سرویس‌های ابری می‌شوند؟',
+      tags: ['#هوش_مصنوعی', '#AI', '#LLM'],
+      imageUrl: 'https://example.com/cover.jpg',
+      sourceName: 'TechCrunch',
+      sourceUrl: 'https://techcrunch.com/ai-model',
+    },
+    user: {
+      showSourceLink: true,
+      footerText: '📢 @theNews_Persian',
+    },
+  });
+
+  assert.ok(html.includes('💬 <i>آیا به نظرتان مدل‌های محلی جایگزین سرویس‌های ابری می‌شوند؟</i>'));
+  assert.ok(html.indexOf('💬 <i>') < html.indexOf('#هوش_مصنوعی'));
+  assert.ok(html.length <= 1024, `Media caption length ${html.length} must be <= 1024`);
+});

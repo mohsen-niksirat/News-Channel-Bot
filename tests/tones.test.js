@@ -104,4 +104,25 @@ test('parseAiNewsJson: handles raw JSON, fenced markdown JSON, legacy format, an
   assert.equal(res4.success, false);
   assert.equal(res4.mode, 'raw');
   assert.equal(res4.title.length > 0, true);
+  assert.equal(res4.discussionPrompt, '');
+
+  // 5. Explore discussionPrompt (camelCase & snake_case)
+  const withDiscussion = parseAiNewsJson(JSON.stringify({
+    title: 'انتشار مدل جدید کلود',
+    summary: 'خلاصه خبر',
+    whyItMatters: 'کاهش هزینه استنتاج.',
+    discussionPrompt: 'به نظر شما این مدل جایگزین GPT می‌شود؟',
+    tags: ['#هوش_مصنوعی', '#AI', '#Claude'],
+    importance: 4,
+    viralScore: 9,
+  }));
+  assert.equal(withDiscussion.discussionPrompt, 'به نظر شما این مدل جایگزین GPT می‌شود؟');
+  assert.equal(withDiscussion.tags.length, 3);
+
+  const withSnakeDiscussion = parseAiNewsJson(JSON.stringify({
+    title: 'خبر دو',
+    summary: 'خلاصه دو',
+    discussion_prompt: 'آیا از این ابزار استفاده می‌کنید؟',
+  }));
+  assert.equal(withSnakeDiscussion.discussionPrompt, 'آیا از این ابزار استفاده می‌کنید؟');
 });

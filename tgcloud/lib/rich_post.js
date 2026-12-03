@@ -576,6 +576,9 @@ export function preparePostForPublishing({ post, user, details = null }) {
   const whyItMattersRaw = typeof post?.whyItMatters === 'string' ? post.whyItMatters.trim() : '';
   const whyPart = whyItMattersRaw ? `💡 <b>چرا مهم است؟</b> ${escHtml(whyItMattersRaw)}\n\n` : '';
 
+  const discussionRaw = typeof post?.discussionPrompt === 'string' ? post.discussionPrompt.trim() : '';
+  let discussionPart = discussionRaw ? `💬 <i>${escHtml(discussionRaw.slice(0, 140))}</i>\n\n` : '';
+
   let cleanSummary = summary;
   if (!cleanSummary && post?.formattedHtml) {
     let clean = post.formattedHtml;
@@ -587,7 +590,11 @@ export function preparePostForPublishing({ post, user, details = null }) {
     cleanSummary = clean;
   }
 
-  const maxSummaryLen = maxMiddleBudget - bulletPart.length - whyPart.length;
+  let maxSummaryLen = maxMiddleBudget - bulletPart.length - whyPart.length - discussionPart.length;
+  if (discussionPart && maxSummaryLen < 80) {
+    discussionPart = '';
+    maxSummaryLen = maxMiddleBudget - bulletPart.length - whyPart.length;
+  }
   if (cleanSummary && cleanSummary.length > maxSummaryLen) {
     const trimmed = cleanSummary.slice(0, Math.max(50, maxSummaryLen - 4));
     const lastSpace = trimmed.lastIndexOf(' ');
@@ -599,6 +606,6 @@ export function preparePostForPublishing({ post, user, details = null }) {
     : escHtml(cleanSummary);
   const summaryPart = cleanSummary ? `${safeSummaryText}\n\n` : '';
 
-  const body = `${titlePart}${summaryPart}${bulletPart}${whyPart}${bottom}`;
+  const body = `${titlePart}${summaryPart}${bulletPart}${whyPart}${discussionPart}${bottom}`;
   return body.trim();
 }
