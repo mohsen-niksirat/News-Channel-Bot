@@ -271,6 +271,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   // ---------------- CASE A: Individual Rich Posts ----------------
   if (!shouldAggregate) {
     let publishedCount = 0;
+    const batchAcceptedPosts = [];
     const toneAppendix = getToneSystemPrompt(user);
     const baseSystemPrompt = 'تو یک روزنامه‌نگار و نویسنده خلاق اخبار هستی. متن را روان، شیوا، فارسی و جذاب بنویس.' + toneAppendix;
     const todayStats = await getTodayPublishedStats(userId);
@@ -294,7 +295,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   "isAd": false,
   "isOffTopic": false
 }
-(importance یک عدد صحیح بین ۱ تا ۵ است. viralScore یک عدد صحیح بین ۱ تا ۱۰ است که میزان جذابیت، تازگی و پتانسیل وایرال شدن برای جذب مخاطب را نشان می‌دهد. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. tags آرایه‌ای شامل ۲ تا ۴ هشتگ مرتبط است. اگر متن تبلیغ، اسپم یا معرفی فیلترشکن است isAd را true و اگر بی‌ربط به اخبار فناوری/معتبر مانند قیمت طلا یا مطالب زرد است isOffTopic را true قرار بده. مهم: خلاصه و نکات باید فشرده و گیرا باشند تا بدون بریدگی در پست تصویری تلگرام قرار گیرند)`;
+(importance یک عدد صحیح بین ۱ تا ۵ است؛ عدد ۵ فقط و فقط برای خبرهای فوری و بزرگ فناوری/هوش مصنوعی مانند معرفی مدل‌های مرزی جدید AI، خرید/ادغام‌های کلان، یا آسیب‌پذیری‌های بحرانی Zero-Day است و اخبار عادی باید ۳ یا ۴ باشند. viralScore یک عدد صحیح بین ۱ تا ۱۰ است که میزان جذابیت، تازگی و پتانسیل وایرال شدن برای جذب مخاطب را نشان می‌دهد. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. tags آرایه‌ای شامل ۲ تا ۴ هشتگ مرتبط است. اگر متن تبلیغ، اسپم، معرفی فیلترشکن، فروشگاه، فروش اشتراک/اکانت یا کد تخفیف است isAd را true قرار بده. اگر متن بی‌ربط به اخبار فناوری مانند دانستنی‌های علمی تکراری/کتاب‌درسی (مثل سیاه‌چاله‌ها)، سیاست آمریکا/کنترل اسلحه/لایحه کنگره، قیمت طلا یا مطالب زرد است isOffTopic را true قرار بده. مهم: خلاصه و نکات باید فشرده و گیرا باشند تا بدون بریدگی در پست تصویری تلگرام قرار گیرند)`;
 
       try {
         const aiRes = await generateNewsRewrite({
@@ -359,6 +360,20 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
           continue;
         }
 
+        // Post-rewrite deduplication: catch same-event duplicates whose raw titles differed
+        if (isDuplicateOfRecentPosts({ title: aiTitle, content: aiSummary, url: item.url }, [...recentPosts, ...batchAcceptedPosts])) {
+          console.log(`[Scanner] Post-rewrite duplicate detected for "${aiTitle}". Persisting rejected hash.`);
+          await saveRejectedPostHash({
+            userId,
+            sourceName: item.sourceName,
+            sourceUrl: item.url,
+            originalTitle: item.title,
+            originalHash: item.hash,
+            category: itemCategory,
+          }).catch(() => {});
+          continue;
+        }
+
         const formattedHtml = preparePostForPublishing({
           post: {
             aiTitle,
@@ -393,6 +408,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
           importance,
         });
 
+        batchAcceptedPosts.push({ url: item.url, originalTitle: item.title, aiTitle });
         publishedCount++;
 
         // Auto-Publish (only if enabled, channel is set, and NOT in draftOnly mode)
@@ -462,6 +478,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
 
   // ---------------- CASE B: 3+ News Items -> Aggregate into Hourly Bulletin (تجمیع در یک پست) ----------------
   const processedItems = [];
+  const batchAcceptedPosts = [];
   const savedPostIds = [];
   const toneAppendix = getToneSystemPrompt(user);
   const bulletinSystemPrompt = 'تو سردبیر خبر هستی. کوتاه، پرانرژی و روان بنویس.' + toneAppendix;
@@ -484,7 +501,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   "isAd": false,
   "isOffTopic": false
 }
-(importance یک عدد صحیح بین ۱ تا ۵ است. viralScore یک عدد صحیح بین ۱ تا ۱۰ است که میزان جذابیت، تازگی و پتانسیل وایرال شدن برای جذب مخاطب را نشان می‌دهد. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ/اسپم است isAd را true و اگر بی‌ربط است isOffTopic را true قرار بده)`;
+(importance یک عدد صحیح بین ۱ تا ۵ است؛ عدد ۵ فقط برای خبرهای فوری و بزرگ فناوری/AI مانند مدل‌های مرزی جدید، خریدهای کلان یا آسیب‌پذیری‌های Zero-Day است و اخبار عادی ۳ یا ۴ هستند. viralScore یک عدد صحیح بین ۱ تا ۱۰ است. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ/اسپم/فروشگاه/فروش اشتراک یا کد تخفیف است isAd را true و اگر بی‌ربط مانند دانستنی‌های علمی کتاب‌درسی (سیاه‌چاله‌ها) یا سیاست آمریکا/کنترل اسلحه است isOffTopic را true قرار بده)`;
 
     try {
       const aiRes = await generateNewsRewrite({
@@ -544,6 +561,21 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
         continue;
       }
 
+      // Post-rewrite deduplication in bulletin mode
+      if (isDuplicateOfRecentPosts({ title: aiTitle, content: aiSummary, url: item.url }, [...recentPosts, ...batchAcceptedPosts])) {
+        console.log(`[Scanner] Post-rewrite bulletin duplicate detected for "${aiTitle}". Persisting rejected hash.`);
+        await saveRejectedPostHash({
+          userId,
+          sourceName: item.sourceName,
+          sourceUrl: item.url,
+          originalTitle: item.title,
+          originalHash: item.hash,
+          category: itemCategory,
+        }).catch(() => {});
+        continue;
+      }
+
+      batchAcceptedPosts.push({ url: item.url, originalTitle: item.title, aiTitle });
       processedItems.push({
         aiTitle,
         aiSummary,

@@ -147,7 +147,7 @@ export default async function (input, ctx) {
 
         // 2. Scan least-recently scanned sources in round-robin order
         console.log(`cron: calling runScanForUser for ${u.tgId} (insideWindow=${insideWindow}, isQuiet=${isQuiet}, draftOnly=${draftOnly}, flushedDrafts=${flushedDrafts})`);
-        await runScanForUser(u.tgId, null, { draftOnly, skipDraftFlush: true, maxSources: 4, maxItems: 2 });
+        await runScanForUser(u.tgId, null, { draftOnly, skipDraftFlush: true, maxSources: 6, maxItems: 3 });
         console.log('cron: finished runScanForUser for', u.tgId);
         results.push({
           tgId: u.tgId,

@@ -67,14 +67,19 @@ const AD_SPAM_PATTERNS = [
   /کسب\s*درآمد\s*(?:دلاری|میلیونی|در\s*منزل)/i,
   /\bdollar\s+income\b/i,
 
-  // Explicit advertising / course discount promos
+  // Explicit advertising / course discount / store & subscription promos
   /سفارش\s*تبلیغ/i,
   /تعرفه\s*تبلیغ/i,
   /پذیرش\s*تبلیغ/i,
   /تبلیغات\s*(?:ارزان|در\s*کانال|پذیرفته)/i,
   /#تبلیغ(?:ات)?(?:\s|$)/i,
-  /تخفیف\s*ویژه\s*دوره/i,
+  /تخفیف\s*ویژه/i,
   /ثبت\s*نام\s*دوره\s*(?:با\s*تخفیف|ویژه)/i,
+  /کد\s*تخفیف/i,
+  /خرید\s*اشتراک/i,
+  /اکانت\s*پلاس/i,
+  /فروشگاه/i,
+  /brandup\s*store/i,
 ];
 
 /**

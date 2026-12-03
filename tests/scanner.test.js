@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { db, resetMockDb, setMockFetch, sentMessages } from 'sdk';
+import { eq } from 'sdk/db';
 import { users, sources, aiKeys, posts } from 'schema';
 import { runScanForUser } from 'lib/scanner';
 import { buildBulletinPost, preparePostForPublishing, truncateHtmlPreservingTags, normalizeButtonUrl, sendRichPostSafe } from 'lib/rich_post';
@@ -706,7 +707,19 @@ test('runScanForUser: sends loud notification for importance 5 and silent for im
     };
   });
 
-  await runScanForUser(930, null, { draftOnly: false });
+  // Scan 1: publish routine importance 4 item (silent)
+  await runScanForUser(930, null, { draftOnly: false, maxItems: 1 });
+
+  // Advance past the 5-minute (300s) breaking burst-protection window
+  const existingPosts = await db.select().from(posts).all();
+  for (const p of existingPosts) {
+    if (p.publishedAt) {
+      await db.update(posts).set({ publishedAt: p.publishedAt - 400 }).where(eq(posts.id, p.id)).run();
+    }
+  }
+
+  // Scan 2: publish breaking importance 5 item (loud)
+  await runScanForUser(930, null, { draftOnly: false, maxItems: 1 });
   setMockFetch(null);
 
   const channelMsgs = sentMessages.filter((m) => m.chat_id === '@notif_channel');

@@ -102,7 +102,7 @@ export async function getTopDigestPostsForUser(userId, limit = 8, sinceTimestamp
  * @param {Date} [params.date]
  * @returns {{ html: string, empty: boolean, count: number }}
  */
-export function buildDailyDigestBulletin({ user, posts = [], date = new Date() }) {
+export function buildDailyDigestBulletin({ user, posts = [], date = new Date(), showSourceLink }) {
   if (!posts || posts.length === 0) {
     return {
       html: '🗞️ <b>روزنامه صبحگاهی:</b>\n\nامروز در ۲۴ ساعت گذشته خبر مهمی برای چاپ روزنامه ثبت نشده است.',
@@ -111,14 +111,17 @@ export function buildDailyDigestBulletin({ user, posts = [], date = new Date() }
     };
   }
 
-  const dateStr = date.toLocaleDateString('fa-IR');
-  const bulletinTitle = `🗞️ روزنامه صبحگاهی (${dateStr})`;
+  const bulletinTitle = '🗞️ روزنامه صبحگاهی';
   const footerText = user?.footerText || (user?.channelId ? `📢 کانال خبر : ${user.channelId}\n📢 کانال مرجع: @MyLeitner` : '📢 کانال خبر : @theNews_Persian\n📢 کانال مرجع: @MyLeitner');
+  const includeSource = showSourceLink !== undefined
+    ? (showSourceLink !== false && showSourceLink !== 0)
+    : (user?.showSourceLink !== false && user?.showSourceLink !== 0);
 
   const html = buildBulletinPost({
     bulletinTitle,
     items: posts,
     footerText,
+    showSourceLink: includeSource,
   });
 
   return {
@@ -147,10 +150,10 @@ export function shouldPublishDailyDigestNow(user, now = new Date()) {
     return isInsideScheduleWindow([firstWindow], now, 20);
   }
 
-  // If no custom schedule is set, morning newspaper publishes ONLY during morning hours:
-  // 07:30 to 11:30 AM Tehran time (450 to 690 totalMinutes).
-  // Outside this morning range (e.g. afternoon or evening), NEVER publish!
-  return totalMinutes >= 450 && totalMinutes <= 690;
+  // If no custom schedule is set, daily digest publishes during daytime hours:
+  // 07:30 to 22:00 Tehran time (450 to 1320 totalMinutes) so cron delays don't cause missed days.
+  // Once-per-day is enforced by hasDailyDigestPublishedToday; night quiet hours remain blocked.
+  return totalMinutes >= 450 && totalMinutes <= 1320;
 }
 
 /**
@@ -169,7 +172,11 @@ export async function sendDailyDigestForUser(userId, chatId = null, publishToCha
   }
 
   const postsList = await getTopDigestPostsForUser(userId, 8);
-  const digest = buildDailyDigestBulletin({ user, posts: postsList });
+  const digest = buildDailyDigestBulletin({
+    user,
+    posts: postsList,
+    showSourceLink: user?.showSourceLink !== false && user?.showSourceLink !== 0,
+  });
 
   let published = false;
 

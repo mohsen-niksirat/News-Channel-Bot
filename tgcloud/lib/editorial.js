@@ -111,8 +111,20 @@ export function evaluateEditorialDecision({
   }
   requiredScore = Math.round(requiredScore * 100) / 100;
 
-  // Breaking news (importance >= 5) bypasses daily cap, per-source cap, and spacing
-  if (imp >= 5) {
+  const lastPublishedAt = Number(todayStats?.lastPublishedAt) || 0;
+  const isBreaking = imp >= 5 && viral >= 9;
+
+  // Breaking news (importance >= 5 && viralScore >= 9) bypasses daily cap, per-source cap, and 45-min spacing,
+  // but still enforces a minimum 5-minute (300s) burst-protection spacing.
+  if (isBreaking) {
+    if (lastPublishedAt > 0 && nowSec - lastPublishedAt < 300) {
+      return {
+        shouldPublish: false,
+        compositeScore,
+        requiredScore,
+        reason: 'breaking_min_spacing',
+      };
+    }
     return {
       shouldPublish: true,
       compositeScore,
@@ -143,7 +155,6 @@ export function evaluateEditorialDecision({
   }
 
   // 3. Minimum 45-minute (2700s) spacing between non-breaking posts
-  const lastPublishedAt = Number(todayStats?.lastPublishedAt) || 0;
   if (lastPublishedAt > 0 && nowSec - lastPublishedAt < 2700) {
     return {
       shouldPublish: false,

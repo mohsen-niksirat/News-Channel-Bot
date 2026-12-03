@@ -101,19 +101,49 @@ test('editorial: enforces 45-minute (2700s) minimum spacing for non-breaking pos
   assert.equal(res.reason, 'min_spacing');
 });
 
-test('editorial: breaking news (importance >= 5) overrides daily cap, source cap, and spacing', () => {
+test('editorial: breaking news (importance >= 5 && viralScore >= 9) overrides daily cap, source cap, and 45-min spacing when >= 5 min apart', () => {
   const nowSec = 1700000000;
   const res = evaluateEditorialDecision({
     item: { sourceName: 'Zoomit' },
     importance: 5,
-    viralScore: 10,
-    todayStats: { totalToday: 12, lastPublishedAt: nowSec - 60, bySource: { zoomit: 5 } },
+    viralScore: 9,
+    todayStats: { totalToday: 12, lastPublishedAt: nowSec - 400, bySource: { zoomit: 5 } },
     user: { maxPostsPerDay: 10, minEditorialScore: 7 },
     nowSec,
   });
 
   assert.equal(res.shouldPublish, true);
   assert.equal(res.reason, 'breaking_override');
+});
+
+test('editorial: importance 5 with viralScore < 9 does NOT trigger breaking override', () => {
+  const nowSec = 1700000000;
+  const res = evaluateEditorialDecision({
+    item: { sourceName: 'Zoomit' },
+    importance: 5,
+    viralScore: 8,
+    todayStats: { totalToday: 12, lastPublishedAt: nowSec - 4000, bySource: {} },
+    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    nowSec,
+  });
+
+  assert.equal(res.shouldPublish, false);
+  assert.equal(res.reason, 'daily_cap_reached');
+});
+
+test('editorial: breaking news still enforces minimum 5-minute (300s) burst spacing', () => {
+  const nowSec = 1700000000;
+  const res = evaluateEditorialDecision({
+    item: { sourceName: 'OpenAI News' },
+    importance: 5,
+    viralScore: 10,
+    todayStats: { totalToday: 2, lastPublishedAt: nowSec - 60, bySource: {} },
+    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    nowSec,
+  });
+
+  assert.equal(res.shouldPublish, false);
+  assert.equal(res.reason, 'breaking_min_spacing');
 });
 
 test('rich_post: showSourceLink=false hides source attribution in preparePostForPublishing & buildBulletinPost', () => {

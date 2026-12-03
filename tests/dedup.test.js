@@ -33,6 +33,8 @@ test('isLikelyAdOrSpam: flags obvious Telegram promotional ads and passes legiti
   assert.equal(isLikelyAdOrSpam('سفارش تبلیغ در کانال', 'تعرفه تبلیغات ارزان و پربازده'), true);
   assert.equal(isLikelyAdOrSpam('تخفیف ویژه دوره برنامه‌نویسی', 'فقط تا امشب فرصت ثبت نام دارید'), true);
   assert.equal(isLikelyAdOrSpam('Join VIP channel now', 'Exclusive crypto signals'), true);
+  assert.equal(isLikelyAdOrSpam('کد تخفیف ۵۰ درصدی', 'همین حالا خرید اشتراک اکانت پلاس'), true);
+  assert.equal(isLikelyAdOrSpam('فروشگاه BrandUp Store', 'تخفیف ویژه محصولات دیجیتال'), true);
 
   // Legitimate tech news (must return false)
   assert.equal(isLikelyAdOrSpam('معرفی مدل جدید هوش مصنوعی گوگل', 'گوگل نسخه جدید جمینی را با قابلیت پردازش ویدیو منتشر کرد.'), false);

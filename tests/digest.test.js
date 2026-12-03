@@ -87,8 +87,8 @@ test('digest.js: buildDailyDigestBulletin returns graceful empty message when no
   assert.ok(emptyDigest.html.includes('خبر مهمی برای چاپ روزنامه ثبت نشده است'));
 });
 
-test('digest.js: buildDailyDigestBulletin builds formatted morning newspaper bulletin with date', () => {
-  const user = { channelId: '@tech_today', footerText: '📢 کانال خبر: @tech_today' };
+test('digest.js: buildDailyDigestBulletin builds formatted morning newspaper bulletin without duplicate date and respects showSourceLink', () => {
+  const user = { channelId: '@tech_today', footerText: '📢 کانال خبر: @tech_today', showSourceLink: true };
   const fakePosts = [
     { aiTitle: 'رونمایی از محصول فضایی', aiSummary: 'یک شرکت فضایی نسل جدید راکت خود را پرتاب کرد.', sourceName: 'Zoomit', sourceUrl: 'https://zoomit.ir/space' },
     { aiTitle: 'رشد چشمگیر اقتصاد دیجیتال', aiSummary: 'گزارش سالانه اقتصاد دیجیتال منتشر شد.', sourceName: 'Digiato', sourceUrl: 'https://digiato.com/fintech' },
@@ -99,21 +99,33 @@ test('digest.js: buildDailyDigestBulletin builds formatted morning newspaper bul
 
   assert.strictEqual(digest.empty, false);
   assert.strictEqual(digest.count, 2);
-  assert.ok(digest.html.includes('روزنامه صبحگاهی'));
+  assert.ok(digest.html.includes('<b>🗞️ روزنامه صبحگاهی</b>'));
   assert.ok(digest.html.includes('رونمایی از محصول فضایی'));
   assert.ok(digest.html.includes('رشد چشمگیر اقتصاد دیجیتال'));
   assert.ok(digest.html.includes('📢 کانال خبر: @tech_today'));
+  assert.ok(digest.html.includes('مطالعه متن کامل در Zoomit'));
+
+  // With showSourceLink: false, source links must be hidden
+  const digestNoSource = buildDailyDigestBulletin({
+    user: { ...user, showSourceLink: false },
+    posts: fakePosts,
+    date: fixedDate,
+  });
+  assert.strictEqual(digestNoSource.html.includes('مطالعه متن کامل'), false);
+  assert.strictEqual(digestNoSource.html.includes('https://zoomit.ir/space'), false);
 });
 
-test('digest.js: shouldPublishDailyDigestNow respects morning window and scheduleWindows', () => {
-  // Case 1: No scheduleWindows -> ONLY true during morning hours (07:30 to 11:30 Tehran time)
+test('digest.js: shouldPublishDailyDigestNow respects widened daytime window (07:30-22:00) and scheduleWindows', () => {
+  // Case 1: No scheduleWindows -> true during daytime hours (07:30 to 22:00 Tehran time), false at night
   const userNoSchedule = { scheduleWindows: null };
-  const morningDate = new Date('2026-06-15T05:30:00Z'); // 09:00 Tehran -> inside morning window
-  const eveningDate = new Date('2026-06-15T14:51:00Z'); // 18:21 Tehran -> strictly outside morning window!
-  const midnightDate = new Date('2026-06-15T21:00:00Z'); // 00:30 Tehran -> strictly outside morning window!
+  const morningDate = new Date('2026-06-15T05:30:00Z'); // 09:00 Tehran -> inside daytime window
+  const eveningDate = new Date('2026-06-15T14:51:00Z'); // 18:21 Tehran -> inside widened daytime window
+  const lateNightDate = new Date('2026-06-15T19:00:00Z'); // 22:30 Tehran -> outside daytime window!
+  const midnightDate = new Date('2026-06-15T21:00:00Z'); // 00:30 Tehran -> strictly outside daytime window!
 
   assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, morningDate), true);
-  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, eveningDate), false);
+  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, eveningDate), true);
+  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, lateNightDate), false);
   assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, midnightDate), false);
 
   // Case 2: User with multiple scheduleWindows (e.g. 09:00 and 18:00)
