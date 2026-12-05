@@ -57,6 +57,22 @@ export function getToneSystemPrompt(user) {
   return `\n\nStyle and Tone Directive: ${TONE_PROFILES.standard.promptInstruction}`;
 }
 
+function validateAiResourceUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const clean = rawUrl.trim();
+  if (!/^https?:\/\/[^\s<>"')]+$/i.test(clean)) return '';
+  if (clean.length < 12 || clean.length > 500) return '';
+  const lower = clean.toLowerCase();
+  if (/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me|telegram\.org|telesco\.pe)(?:\/|$|\?|#)/i.test(lower)) {
+    return '';
+  }
+  const pathPart = lower.split(/[?#]/)[0];
+  if (/\.(?:jpg|jpeg|png|gif|webp|svg|ico|mp4|webm|mov|mp3|wav|tgs)$/i.test(pathPart)) {
+    return '';
+  }
+  return clean;
+}
+
 /**
  * Robust JSON & Legacy parser for AI rewritten news.
  * Extracts JSON blocks, cleans Markdown fences, and supports legacy fallback.
@@ -76,6 +92,8 @@ export function parseAiNewsJson(rawText) {
       whyItMatters: '',
       discussionPrompt: '',
       tags: [],
+      resourceUrl: '',
+      resourceLabel: '',
       mode: 'empty',
     };
   }
@@ -156,6 +174,12 @@ export function parseAiNewsJson(rawText) {
           const tags = Array.isArray(parsed.tags)
             ? parsed.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 4)
             : [];
+          const rawResourceUrl = parsed.resourceUrl !== undefined ? parsed.resourceUrl : parsed.resource_url;
+          const resourceUrl = validateAiResourceUrl(rawResourceUrl);
+          const rawResourceLabel = parsed.resourceLabel !== undefined ? parsed.resourceLabel : parsed.resource_label;
+          const resourceLabel = resourceUrl && typeof rawResourceLabel === 'string'
+            ? rawResourceLabel.trim().slice(0, 60)
+            : '';
 
           return {
             success: true,
@@ -170,6 +194,8 @@ export function parseAiNewsJson(rawText) {
             whyItMatters,
             discussionPrompt,
             tags,
+            resourceUrl,
+            resourceLabel,
             mode: 'json',
           };
         }
@@ -202,6 +228,8 @@ export function parseAiNewsJson(rawText) {
       whyItMatters: '',
       discussionPrompt: '',
       tags: [],
+      resourceUrl: '',
+      resourceLabel: '',
       mode: 'legacy',
     };
   }
@@ -220,6 +248,8 @@ export function parseAiNewsJson(rawText) {
     whyItMatters: '',
     discussionPrompt: '',
     tags: [],
+    resourceUrl: '',
+    resourceLabel: '',
     mode: 'raw',
   };
 }

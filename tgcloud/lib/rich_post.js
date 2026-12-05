@@ -4,7 +4,7 @@
  */
 
 import { api } from 'sdk';
-import { isValidNewsImageUrl, isValidNewsVideoUrl } from 'lib/harvester';
+import { isValidNewsImageUrl, isValidNewsVideoUrl, isValidExternalResourceUrl } from 'lib/harvester';
 
 /**
  * Escapes characters for Telegram HTML parse mode
@@ -97,10 +97,16 @@ export function buildBulletinPost({
     const safeSummary = escHtml(item.aiSummary || item.summary || '');
     const safeSrc = escHtml(item.sourceName || 'منبع خبر');
     const link = item.sourceUrl || item.url || '';
+    const rawResUrl = (item.resourceUrl || '').trim();
+    const validResUrl = (rawResUrl && isValidExternalResourceUrl(rawResUrl)) ? rawResUrl : '';
+    const sameAsSource = Boolean(includeSource && link && validResUrl && validResUrl.replace(/\/+$/, '') === link.replace(/\/+$/, ''));
 
     post += `🔹 <b>${safeItemTitle}</b>\n`;
     if (safeSummary) {
       post += `${safeSummary}\n`;
+    }
+    if (validResUrl && !sameAsSource) {
+      post += `🔗 <a href="${validResUrl}">${escHtml(item.resourceLabel || 'لینک دسترسی به پروژه / ابزار')}</a>\n`;
     }
     if (includeSource && link) {
       post += `🔗 <a href="${link}">مطالعه متن کامل در ${safeSrc}</a>\n\n`;
@@ -523,12 +529,28 @@ export function preparePostForPublishing({ post, user, details = null }) {
     }
   }
 
-  // 1. Guaranteed Bottom Section (Source Link + Tags + Divider + Footer)
+  // 1. Guaranteed Bottom Section (Resource Link + Source Link + Tags + Divider + Footer)
   let bottom = '';
   const showSource = user?.showSourceLink !== false && user?.showSourceLink !== 0;
-  if (showSource && sourceUrl) {
-    const validLink = normalizeButtonUrl(sourceUrl) || sourceUrl;
-    bottom += `🔗 <a href="${validLink}">مطالعه متن کامل در ${escHtml(sourceName)}</a>\n\n`;
+  const validSourceLink = sourceUrl ? (normalizeButtonUrl(sourceUrl) || sourceUrl) : '';
+  const rawResourceUrl = (post?.resourceUrl || '').trim();
+  const validResourceUrl = (rawResourceUrl && isValidExternalResourceUrl(rawResourceUrl)) ? rawResourceUrl : '';
+  const resourceMatchesSource = Boolean(
+    showSource &&
+    validSourceLink &&
+    validResourceUrl &&
+    validResourceUrl.replace(/\/+$/, '').toLowerCase() === validSourceLink.replace(/\/+$/, '').toLowerCase()
+  );
+
+  // Render direct resource/tool/repo link regardless of showSourceLink
+  if (validResourceUrl && !resourceMatchesSource) {
+    const resLabel = (typeof post?.resourceLabel === 'string' && post.resourceLabel.trim())
+      ? post.resourceLabel.trim()
+      : 'لینک دسترسی به پروژه / ابزار';
+    bottom += `🔗 <a href="${validResourceUrl}">${escHtml(resLabel)}</a>\n\n`;
+  }
+  if (showSource && validSourceLink) {
+    bottom += `🔗 <a href="${validSourceLink}">مطالعه متن کامل در ${escHtml(sourceName)}</a>\n\n`;
   }
   if (Array.isArray(post?.tags) && post.tags.length > 0) {
     const normalizedTags = post.tags

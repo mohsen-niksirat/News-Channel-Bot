@@ -277,10 +277,13 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
     const todayStats = await getTodayPublishedStats(userId);
 
     for (const item of candidateItems) {
+      const externalLinksBlock = Array.isArray(item.externalLinks) && item.externalLinks.length > 0
+        ? `\nلینک‌های موجود در متن خبر: ${item.externalLinks.join(', ')}`
+        : '';
       const prompt = `شما سردبیر حرفه‌ای کانال تخصصی فناوری و هوش مصنوعی تلگرام (@theNews_Persian) هستید. خبر زیر را به یک پست باکیفیت، اصیل و بهینه‌شده برای بخش Explore (For You) تلگرام تبدیل کن:
 منبع: ${item.sourceName}
 عنوان: ${item.title}
-متن: ${item.content}
+متن: ${item.content}${externalLinksBlock}
 
 اصول کلیدی کیفیت و Explore تلگرام:
 - تیتر خط اول باید گیرا و مبتنی بر عدد، بنچمارک، نام محصول یا تغییر واقعی باشد (بدون کلیک‌بیت زرد یا اغراق توخالی).
@@ -288,6 +291,8 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
 - صرفاً ترجمه خشک نباشد؛ ارزش آموزشی، نکات قابل فوروارد و پیامد عملی خبر (whyItMatters) را برجسته کن.
 - برای خبرهای تحلیلی یا مهم، یک سوال کوتاه و مشخص در discussionPrompt بگذار تا مخاطب به واکنش یا کامنت ترغیب شود (هرگز عبارات کلیشه‌ای مثل «لایک و فوروارد کنید» ننویس؛ برای خبرهای کوتاه معمولی می‌تواند رشته خالی "" باشد).
 - دقیقاً ۳ تا ۴ هشتگ هدفمند و مرتبط با حوزه AI/Tech انتخاب کن (ترکیب ۱ تا ۲ هشتگ کلان مثل #هوش_مصنوعی یا #AI + ۲ هشتگ اختصاصی مثل #OpenAI، #LLM، #Claude).
+- لینک پروژه/ابزار (resourceUrl و resourceLabel): فقط و فقط اگر در «لینک‌های موجود در متن خبر» لینک مستقیم و رسمی ابزار، مخزن گیت‌هاب، مدل Hugging Face، مقاله arXiv یا وب‌سایت معرفی‌شده وجود دارد، همان URL دقیق را در resourceUrl قرار بده و یک برچسب فارسی کوتاه (مثل «مشاهده در گیت‌هاب»، «صفحه مدل در Hugging Face»، «ورود به وب‌سایت رسمی» یا «مطالعه مقاله») در resourceLabel بنویس. هرگز لینک اختراع نکن و هرگز لینک کانال تلگرام (t.me) قرار نده! اگر resourceUrl خالی است، هرگز عباراتی مثل «از لینک زیر استفاده کنید» یا «لینک در ادامه» ننویس.
+- اگر پست منبع صرفاً یک تیزر مبهم درباره معرفی یک ابزار/فایل/مخزن است بدون هیچ لینک واقعی و بدون جزئیات فنی مستقل، مقدار isOffTopic را true قرار بده.
 
 پاسخ را الزاماً در قالب این شیء JSON معتبر بازگردان:
 {
@@ -297,13 +302,15 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   "whyItMatters": "یک جمله کوتاه و آموزشی درباره اینکه چرا این خبر مهم است یا چه کاربرد عملی دارد",
   "discussionPrompt": "یک سوال کوتاه و مشخص برای تعامل مخاطبان (یا رشته خالی اگر لازم نیست)",
   "tags": ["#هوش_مصنوعی", "#AI", "#OpenAI"],
+  "resourceUrl": "",
+  "resourceLabel": "",
   "importance": 4,
   "viralScore": 8,
   "category": "tech",
   "isAd": false,
   "isOffTopic": false
 }
-(importance یک عدد صحیح بین ۱ تا ۵ است؛ عدد ۵ فقط و فقط برای خبرهای فوری و بزرگ فناوری/هوش مصنوعی مانند معرفی مدل‌های مرزی جدید AI، خرید/ادغام‌های کلان، یا آسیب‌پذیری‌های بحرانی Zero-Day است و اخبار عادی باید ۳ یا ۴ باشند. viralScore یک عدد صحیح بین ۱ تا ۱۰ است که میزان جذابیت، تازگی و پتانسیل فوروارد شدن را نشان می‌دهد. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ، اسپم، معرفی فیلترشکن، فروشگاه، فروش اشتراک/اکانت یا کد تخفیف است isAd را true قرار بده. اگر متن بی‌ربط به اخبار فناوری مانند دانستنی‌های علمی تکراری/کتاب‌درسی، سیاست آمریکا/کنترل اسلحه/لایحه کنگره، قیمت طلا یا مطالب زرد است isOffTopic را true قرار بده. مهم: خلاصه و نکات باید فشرده و گیرا باشند تا بدون بریدگی در کپشن تصویری ۱۰۲۴ کاراکتری تلگرام قرار گیرند)`;
+(importance یک عدد صحیح بین ۱ تا ۵ است؛ عدد ۵ فقط و فقط برای خبرهای فوری و بزرگ فناوری/هوش مصنوعی مانند معرفی مدل‌های مرزی جدید AI، خرید/ادغام‌های کلان، یا آسیب‌پذیری‌های بحرانی Zero-Day است و اخبار عادی باید ۳ یا ۴ باشند. viralScore یک عدد صحیح بین ۱ تا ۱۰ است که میزان جذابیت، تازگی و پتانسیل فوروارد شدن را نشان می‌دهد. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ، اسپم، معرفی فیلترشکن، فروشگاه، فروش اشتراک/اکانت یا کد تخفیف است isAd را true قرار بده. اگر متن بی‌ربط به اخبار فناوری مانند دانستنی‌های علمی تکراری/کتاب‌درسی، سیاست آمریکا/کنترل اسلحه/لایحه کنگره، قیمت طلا، مطالب زرد یا تیزر مبهم بدون لینک و جزئیات فنی است isOffTopic را true قرار بده. مهم: خلاصه و نکات باید فشرده و گیرا باشند تا بدون بریدگی در کپشن تصویری ۱۰۲۴ کاراکتری تلگرام قرار گیرند)`;
 
       try {
         const aiRes = await generateNewsRewrite({
@@ -382,12 +389,22 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
           continue;
         }
 
+        // Only accept resourceUrl if it matches one of the harvested externalLinks (never allow AI-hallucinated URLs)
+        const allowedLinks = Array.isArray(item.externalLinks) ? item.externalLinks : [];
+        const verifiedResourceUrl = (
+          parsed.resourceUrl &&
+          allowedLinks.some((u) => u.replace(/\/+$/, '').toLowerCase() === parsed.resourceUrl.replace(/\/+$/, '').toLowerCase())
+        ) ? parsed.resourceUrl : '';
+        const verifiedResourceLabel = verifiedResourceUrl ? (parsed.resourceLabel || '') : '';
+
         const formattedHtml = preparePostForPublishing({
           post: {
             aiTitle,
             aiSummary,
             sourceName: item.sourceName,
             sourceUrl: item.url,
+            resourceUrl: verifiedResourceUrl,
+            resourceLabel: verifiedResourceLabel,
             imageUrl: item.imageUrl,
             mediaUrls: item.imageUrls,
             videoUrl: item.videoUrl,
@@ -493,10 +510,13 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   const bulletinSystemPrompt = 'تو سردبیر خبر هستی. کوتاه، پرانرژی و روان بنویس.' + toneAppendix;
 
   for (const item of candidateItems.slice(0, 4)) {
+    const externalLinksBlock = Array.isArray(item.externalLinks) && item.externalLinks.length > 0
+      ? `\nلینک‌های موجود در متن خبر: ${item.externalLinks.join(', ')}`
+      : '';
     const prompt = `این خبر را در ۱ تیتر جذاب فارسی و حداکثر ۲ خط چکیده روان بازنویسی کن:
 منبع: ${item.sourceName}
 عنوان: ${item.title}
-متن: ${item.content}
+متن: ${item.content}${externalLinksBlock}
 
 پاسخ را الزاماً در این قالب JSON معتبر بده:
 {
@@ -504,13 +524,15 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   "summary": "خلاصه ۲ خطی",
   "whyItMatters": "یک جمله کوتاه فارسی درباره اهمیت خبر",
   "tags": ["#هوش_مصنوعی", "#فناوری"],
+  "resourceUrl": "",
+  "resourceLabel": "",
   "importance": 3,
   "viralScore": 7,
   "category": "tech",
   "isAd": false,
   "isOffTopic": false
 }
-(importance یک عدد صحیح بین ۱ تا ۵ است؛ عدد ۵ فقط برای خبرهای فوری و بزرگ فناوری/AI مانند مدل‌های مرزی جدید، خریدهای کلان یا آسیب‌پذیری‌های Zero-Day است و اخبار عادی ۳ یا ۴ هستند. viralScore یک عدد صحیح بین ۱ تا ۱۰ است. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ/اسپم/فروشگاه/فروش اشتراک یا کد تخفیف است isAd را true و اگر بی‌ربط مانند دانستنی‌های علمی کتاب‌درسی (سیاه‌چاله‌ها) یا سیاست آمریکا/کنترل اسلحه است isOffTopic را true قرار بده)`;
+(فقط اگر در لینک‌های موجود در متن خبر لینک رسمی پروژه/ابزار/گیت‌هاب/مدل/مقاله وجود دارد آن را در resourceUrl و برچسب کوتاه فارسی را در resourceLabel قرار بده؛ هرگز لینک اختراع نکن و لینک t.me نگذار. اگر resourceUrl خالی است عبارت «از لینک زیر» ننویس. importance یک عدد صحیح بین ۱ تا ۵ است؛ عدد ۵ فقط برای خبرهای فوری و بزرگ فناوری/AI مانند مدل‌های مرزی جدید، خریدهای کلان یا آسیب‌پذیری‌های Zero-Day است و اخبار عادی ۳ یا ۴ هستند. viralScore یک عدد صحیح بین ۱ تا ۱۰ است. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ/اسپم/فروشگاه/فروش اشتراک یا کد تخفیف است isAd را true و اگر بی‌ربط مانند دانستنی‌های علمی کتاب‌درسی، سیاست آمریکا/کنترل اسلحه یا تیزر مبهم بدون لینک و جزئیات فنی است isOffTopic را true قرار بده)`;
 
     try {
       const aiRes = await generateNewsRewrite({
@@ -584,12 +606,21 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
         continue;
       }
 
+      const allowedLinks = Array.isArray(item.externalLinks) ? item.externalLinks : [];
+      const verifiedResourceUrl = (
+        parsed.resourceUrl &&
+        allowedLinks.some((u) => u.replace(/\/+$/, '').toLowerCase() === parsed.resourceUrl.replace(/\/+$/, '').toLowerCase())
+      ) ? parsed.resourceUrl : '';
+      const verifiedResourceLabel = verifiedResourceUrl ? (parsed.resourceLabel || '') : '';
+
       batchAcceptedPosts.push({ url: item.url, originalTitle: item.title, aiTitle });
       processedItems.push({
         aiTitle,
         aiSummary,
         sourceName: item.sourceName,
         sourceUrl: item.url,
+        resourceUrl: verifiedResourceUrl,
+        resourceLabel: verifiedResourceLabel,
         importance,
       });
 
@@ -599,6 +630,8 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
           aiSummary,
           sourceName: item.sourceName,
           sourceUrl: item.url,
+          resourceUrl: verifiedResourceUrl,
+          resourceLabel: verifiedResourceLabel,
           imageUrl: item.imageUrl,
           importance,
           whyItMatters: parsed.whyItMatters,

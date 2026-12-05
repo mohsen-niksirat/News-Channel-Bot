@@ -266,3 +266,47 @@ test('rich_post: renders discussionPrompt cleanly before tags/divider and keeps 
   assert.ok(html.indexOf('💬 <i>') < html.indexOf('#هوش_مصنوعی'));
   assert.ok(html.length <= 1024, `Media caption length ${html.length} must be <= 1024`);
 });
+
+test('rich_post: renders resourceUrl even when showSourceLink=false while keeping channel attribution hidden', () => {
+  const post = {
+    aiTitle: 'دسترسی به ۵۴ مدل هوش مصنوعی فوق‌سبک و بدون سانسور',
+    aiSummary: 'مخزنی از ۵۴ مدل زبانی کوچک با حجم زیر ۲ گیگابایت برای اجرای آفلاین منتشر شد.',
+    sourceName: '@AiToolsChannel',
+    sourceUrl: 'https://t.me/AiToolsChannel/900',
+    resourceUrl: 'https://github.com/open-llm/54-tiny-models',
+    resourceLabel: 'مشاهده در گیت‌هاب',
+    imageUrl: 'https://example.com/cover.jpg',
+    tags: ['#هوش_مصنوعی', '#AI', '#OpenSource'],
+  };
+
+  // showSourceLink: false -> resourceUrl MUST render, channel source attribution MUST remain hidden
+  const htmlNoSource = preparePostForPublishing({
+    post,
+    user: { showSourceLink: false, footerText: '📢 @theNews_Persian' },
+  });
+  assert.ok(htmlNoSource.includes('🔗 <a href="https://github.com/open-llm/54-tiny-models">مشاهده در گیت‌هاب</a>'));
+  assert.equal(htmlNoSource.includes('مطالعه متن کامل'), false);
+  assert.equal(htmlNoSource.includes('https://t.me/AiToolsChannel/900'), false);
+  assert.ok(htmlNoSource.length <= 1024, `Media caption length ${htmlNoSource.length} must be <= 1024`);
+
+  // t.me resourceUrl must NEVER render
+  const htmlTgResource = preparePostForPublishing({
+    post: { ...post, resourceUrl: 'https://t.me/spam_channel/10', resourceLabel: 'لینک کانال' },
+    user: { showSourceLink: false, footerText: '📢 @theNews_Persian' },
+  });
+  assert.equal(htmlTgResource.includes('https://t.me/spam_channel/10'), false);
+
+  // When showSourceLink: true and resourceUrl === sourceUrl, avoid duplicate link line
+  const htmlDedup = preparePostForPublishing({
+    post: {
+      ...post,
+      sourceName: 'Hugging Face',
+      sourceUrl: 'https://huggingface.co/blog/open-vision-2b',
+      resourceUrl: 'https://huggingface.co/blog/open-vision-2b',
+      resourceLabel: 'صفحه مدل در Hugging Face',
+    },
+    user: { showSourceLink: true, footerText: '📢 @theNews_Persian' },
+  });
+  const linkMatches = htmlDedup.match(/huggingface\.co\/blog\/open-vision-2b/g) || [];
+  assert.equal(linkMatches.length, 1, 'Must not render duplicate link when resourceUrl matches sourceUrl');
+});

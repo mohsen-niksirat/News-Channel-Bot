@@ -125,4 +125,24 @@ test('parseAiNewsJson: handles raw JSON, fenced markdown JSON, legacy format, an
     discussion_prompt: 'آیا از این ابزار استفاده می‌کنید؟',
   }));
   assert.equal(withSnakeDiscussion.discussionPrompt, 'آیا از این ابزار استفاده می‌کنید؟');
+
+  // 6. resourceUrl & resourceLabel validation (accepts external tool/repo URLs, rejects t.me links)
+  const withResource = parseAiNewsJson(JSON.stringify({
+    title: 'انتشار مخزن ۵۴ مدل هوش مصنوعی سبک',
+    summary: 'مجموعه‌ای از مدل‌های زیر ۲ گیگابایت روی گیت‌هاب منتشر شد.',
+    resourceUrl: 'https://github.com/open-llm/54-tiny-models',
+    resourceLabel: 'مشاهده در گیت‌هاب',
+    importance: 4,
+  }));
+  assert.equal(withResource.resourceUrl, 'https://github.com/open-llm/54-tiny-models');
+  assert.equal(withResource.resourceLabel, 'مشاهده در گیت‌هاب');
+
+  const withTelegramResource = parseAiNewsJson(JSON.stringify({
+    title: 'خبر با لینک تلگرام',
+    summary: 'تست فیلتر لینک تلگرام',
+    resourceUrl: 'https://t.me/some_channel/42',
+    resourceLabel: 'مشاهده در کانال',
+  }));
+  assert.equal(withTelegramResource.resourceUrl, '');
+  assert.equal(withTelegramResource.resourceLabel, '');
 });

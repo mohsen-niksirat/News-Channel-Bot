@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseJinaTelegramMarkdown, parseTelegramWebHtml, hashString, cleanText, harvestRssFeed, isValidNewsImageUrl, isValidNewsVideoUrl, extractArticleOgImage, extractArticleMedia } from 'lib/harvester';
+import { parseJinaTelegramMarkdown, parseTelegramWebHtml, hashString, cleanText, harvestRssFeed, isValidNewsImageUrl, isValidNewsVideoUrl, extractArticleOgImage, extractArticleMedia, extractExternalLinksFromHtml } from 'lib/harvester';
 import { normalizeSafeImageUrl } from 'lib/rich_post';
 import { setMockFetch } from 'sdk';
 
@@ -201,4 +201,72 @@ test('isValidNewsImageUrl: rejects tiny icons, logos, gravatars, badges, and sma
 
   // Genuine news image should still pass
   assert.equal(isValidNewsImageUrl('https://cdn.vox-cdn.com/uploads/chorus_image/image/hero_1200x630.jpg'), true);
+});
+
+test('extractExternalLinksFromHtml: preserves GitHub/HuggingFace/tool URLs and strips t.me, ad trackers, and media files', () => {
+  const rawHtml = `
+    <p>مخزن ۵۴ مدل سبک منتشر شد:
+      <a href="https://github.com/uncensored-ai/tiny-models">GitHub</a>
+      <a href="https://translate.google.com/translate?sl=auto&amp;tl=fa&amp;u=https%3A%2F%2Fhuggingface.co%2Fcollections%2Ftiny-llm">HF via Translate</a>
+      <a href="https://t.me/some_channel/1234">Telegram Channel</a>
+      <a href="https://telegram.me/other_channel">Telegram Me</a>
+      <a href="https://telegram.org/apps">Telegram Org</a>
+      <a href="https://cdn.example.com/banner.jpg">Photo</a>
+      <a href="https://cdn.example.com/demo.mp4">Video</a>
+      <a href="https://googleads.g.doubleclick.net/pagead/aclk?sa=L">Ad</a>
+      <a href="https://arxiv.org/abs/2612.01234">Paper</a>
+    </p>
+  `;
+
+  const links = extractExternalLinksFromHtml(rawHtml);
+  assert.deepEqual(links, [
+    'https://github.com/uncensored-ai/tiny-models',
+    'https://huggingface.co/collections/tiny-llm',
+    'https://arxiv.org/abs/2612.01234',
+  ]);
+});
+
+test('parseTelegramWebHtml & parseJinaTelegramMarkdown & harvestRssFeed: populate externalLinks on harvested items', async () => {
+  // 1. Telegram web HTML with inline repo link + link preview card + t.me attribution
+  const tgHtml = `
+    <div class="tgme_widget_message_wrap">
+      <div class="tgme_widget_message" data-post="AiToolsChannel/900">
+        <div class="tgme_widget_message_text">مجموعه ۵۴ مدل هوش مصنوعی زیر ۲ گیگابایت روی <a href="https://github.com/open-llm/54-tiny-models">گیت‌هاب</a> منتشر شد. <a href="https://t.me/AiToolsChannel">@AiToolsChannel</a></div>
+        <a class="tgme_widget_message_link_preview" href="https://huggingface.co/spaces/open-llm/demo"></a>
+      </div>
+    </div>
+  `;
+  const tgItems = parseTelegramWebHtml(tgHtml, 'AiToolsChannel');
+  assert.equal(tgItems.length, 1);
+  assert.deepEqual(tgItems[0].externalLinks, [
+    'https://github.com/open-llm/54-tiny-models',
+    'https://huggingface.co/spaces/open-llm/demo',
+  ]);
+
+  // 2. Jina Markdown with external tool link and Telegram link
+  const jinaMd = `[](https://t.me/AiToolsChannel/901)
+ابزار جدید کدنویسی آفلاین در [گیت‌هاب رسمی](https://github.com/acme/code-agent) منتشر شد و روی لپ‌تاپ اجرا می‌شود. [کانال ما](https://t.me/AiToolsChannel)
+`;
+  const jinaItems = parseJinaTelegramMarkdown(jinaMd, 'AiToolsChannel');
+  assert.equal(jinaItems.length, 1);
+  assert.deepEqual(jinaItems[0].externalLinks, ['https://github.com/acme/code-agent']);
+
+  // 3. RSS Feed with primary Hugging Face link and description link
+  const rssXml = `<?xml version="1.0" encoding="utf-8"?>
+  <rss version="2.0"><channel>
+    <item>
+      <title>Open-source 2B Vision Model Released</title>
+      <link>https://huggingface.co/blog/open-vision-2b</link>
+      <description>&lt;p&gt;Weights available on &lt;a href="https://github.com/hf/open-vision-2b"&gt;GitHub&lt;/a&gt;.&lt;/p&gt;</description>
+    </item>
+  </channel></rss>`;
+  setMockFetch(async () => ({ ok: true, status: 200, async text() { return rssXml; } }));
+  const rssItems = await harvestRssFeed('https://huggingface.co/blog/feed.xml', 'Hugging Face', 2);
+  setMockFetch(null);
+
+  assert.equal(rssItems.length, 1);
+  assert.deepEqual(rssItems[0].externalLinks, [
+    'https://huggingface.co/blog/open-vision-2b',
+    'https://github.com/hf/open-vision-2b',
+  ]);
 });

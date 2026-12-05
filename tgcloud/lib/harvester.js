@@ -112,6 +112,113 @@ export function hashString(str) {
 }
 
 /**
+ * Validates that a URL is a clean external resource link (GitHub, HuggingFace, arXiv, official tool/website, etc.),
+ * strictly excluding Telegram links, tracking/ad redirects, and raw media/static files.
+ */
+export function isValidExternalResourceUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  const clean = url.trim();
+  if (!/^https?:\/\/[^\s<>"')]+$/i.test(clean)) return false;
+  if (clean.length < 12 || clean.length > 500) return false;
+
+  const lower = clean.toLowerCase();
+
+  // Exclude Telegram domains & CDN
+  if (/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me|telegram\.org|telesco\.pe)(?:\/|$|\?|#)/i.test(lower)) {
+    return false;
+  }
+
+  // Exclude unresolved translation proxies, XML namespaces, and tracking/ad redirects
+  if (
+    lower.includes('translate.google.') ||
+    lower.includes('.translate.goog') ||
+    lower.includes('googleusercontent.com') ||
+    lower.includes('doubleclick.net') ||
+    lower.includes('googlesyndication.com') ||
+    lower.includes('googleadservices.com') ||
+    lower.includes('adservice.') ||
+    lower.includes('clickserve.') ||
+    lower.includes('taboola.com') ||
+    lower.includes('outbrain.com') ||
+    lower.includes('feedproxy.google.com') ||
+    lower.includes('feeds.feedburner.com') ||
+    lower.includes('wsrv.nl') ||
+    lower.includes('w3.org/') ||
+    lower.includes('purl.org/') ||
+    lower.includes('schemas.google.com') ||
+    lower.includes('search.yahoo.com/mrss')
+  ) {
+    return false;
+  }
+
+  // Exclude raw media and static asset files
+  const pathPart = lower.split(/[?#]/)[0];
+  if (/\.(?:jpg|jpeg|png|gif|webp|svg|ico|mp4|webm|mov|mp3|wav|tgs|css|js|woff2?)$/i.test(pathPart)) {
+    return false;
+  }
+
+  return true;
+}
+
+const PRIMARY_RESOURCE_HOST_REGEX = /^https?:\/\/(?:www\.)?(?:github\.com|huggingface\.co|openai\.com|anthropic\.com|blog\.google|deepmind\.google|labs\.google|arxiv\.org|ai\.meta\.com|mistral\.ai|x\.ai|cohere\.com|ollama\.com|pytorch\.org|replicate\.com|cursor\.com|windsurf\.com|vercel\.com|cloudflare\.com|developer\.nvidia\.com|nvidia\.com)(?:\/|$)/i;
+
+/**
+ * Extracts up to `maxLinks` unique external http(s) resource URLs from raw HTML or Markdown,
+ * unwrapping Google Translate proxy links and excluding Telegram, ad/tracking, and media URLs.
+ */
+export function extractExternalLinksFromHtml(rawHtml, maxLinks = 5) {
+  if (!rawHtml || typeof rawHtml !== 'string') return [];
+
+  const unescaped = rawHtml
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+
+  const results = [];
+  const seen = new Set();
+
+  const tryAdd = (rawCandidate) => {
+    if (!rawCandidate || results.length >= maxLinks) return;
+    let cleaned = String(rawCandidate)
+      .trim()
+      .replace(/[.,;:!?)\]]+$/, '');
+    cleaned = cleanMediaUrl(cleaned) || cleaned;
+    if (!isValidExternalResourceUrl(cleaned)) return;
+    const normKey = cleaned.replace(/\/+$/, '').toLowerCase();
+    if (seen.has(normKey)) return;
+    seen.add(normKey);
+    results.push(cleaned);
+  };
+
+  // 1. HTML <a href="..."> tags
+  const hrefRegex = /<a\b[^>]*\bhref=["'](https?:\/\/[^"']+)["'][^>]*>/gi;
+  let m;
+  while ((m = hrefRegex.exec(unescaped)) !== null) {
+    tryAdd(m[1]);
+    if (results.length >= maxLinks) return results;
+  }
+
+  // 2. Markdown [label](https://...) links (excluding image syntax ![...](...))
+  const mdRegex = /(^|[^!])\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/gi;
+  while ((m = mdRegex.exec(unescaped)) !== null) {
+    tryAdd(m[2]);
+    if (results.length >= maxLinks) return results;
+  }
+
+  // 3. Bare http(s):// URLs in text
+  const bareRegex = /https?:\/\/[^\s<>"')\]،؛]+/gi;
+  while ((m = bareRegex.exec(unescaped)) !== null) {
+    tryAdd(m[0]);
+    if (results.length >= maxLinks) return results;
+  }
+
+  return results;
+}
+
+/**
  * Strips HTML tags and unescapes standard entities
  */
 export function cleanText(rawHtml) {
@@ -175,6 +282,8 @@ export function parseJinaTelegramMarkdown(md, cleanHandle) {
       }
     }
 
+    const externalLinks = extractExternalLinksFromHtml(chunk, 5);
+
     let plain = chunk
       .replace(/\[\]\(https:\/\/t\.me\/[^\)]+\)/g, '')
       .replace(/\[_!\[.*?\]\([^\)]+\)_\]\([^\)]+\)/g, '')
@@ -203,6 +312,7 @@ export function parseJinaTelegramMarkdown(md, cleanHandle) {
       imageUrl,
       imageUrls,
       videoUrl,
+      externalLinks,
       hash,
     });
   }
@@ -239,6 +349,12 @@ export function parseTelegramWebHtml(html, cleanHandle) {
     const rawContent = textMatch ? textMatch[1] : '';
     const plain = cleanText(rawContent);
     if (!plain || plain.length < 20) continue;
+
+    // Extract external resource links from message text AND Telegram link preview card (if any)
+    const previewLinkMatch = chunk.match(/<a[^>]*class="[^"]*tgme_widget_message_link_preview[^"]*"[^>]*href="([^"]+)"/i) ||
+                             chunk.match(/<a[^>]*href="([^"]+)"[^>]*class="[^"]*tgme_widget_message_link_preview[^"]*"/i);
+    const linkScope = previewLinkMatch ? `${rawContent}\n<a href="${previewLinkMatch[1]}">preview</a>` : rawContent;
+    const externalLinks = extractExternalLinksFromHtml(linkScope, 5);
 
     const imageUrls = [];
     // Extract ALL photos from Telegram message media wrappers (supports multi-photo albums up to 10 photos)
@@ -299,6 +415,7 @@ export function parseTelegramWebHtml(html, cleanHandle) {
       imageUrl,
       imageUrls,
       videoUrl,
+      externalLinks,
       date: dateStr,
       hash,
     });
@@ -427,11 +544,34 @@ export async function harvestRssFeed(feedUrl, sourceName = 'RSS', maxItems = 2) 
       const descMatch = isAtom
         ? (chunk.match(/<summary(?:\s+[^>]*)?>([\s\S]*?)<\/summary>/i) || chunk.match(/<content(?:\s+[^>]*)?>([\s\S]*?)<\/content>/i))
         : (chunk.match(/<description(?:\s+[^>]*)?>([\s\S]*?)<\/description>/i) || chunk.match(/<content:encoded(?:\s+[^>]*)?>([\s\S]*?)<\/content:encoded>/i));
+      const contentEncodedMatch = isAtom
+        ? chunk.match(/<content(?:\s+[^>]*)?>([\s\S]*?)<\/content>/i)
+        : chunk.match(/<content:encoded(?:\s+[^>]*)?>([\s\S]*?)<\/content:encoded>/i);
 
       const title = cleanText(titleMatch ? titleMatch[1] : '');
       const desc = cleanText(descMatch ? descMatch[1] : '');
 
       if (!title || !link) continue;
+
+      // Extract external resource links from RSS description/content + primary lab/repo/tool item URL
+      const rawLinkBody = [descMatch ? descMatch[1] : '', contentEncodedMatch ? contentEncodedMatch[1] : ''].join('\n');
+      const extractedBodyLinks = extractExternalLinksFromHtml(rawLinkBody, 5);
+      const externalLinks = [];
+      const seenExt = new Set();
+      const pushExt = (u) => {
+        if (!u || externalLinks.length >= 5) return;
+        if (!isValidExternalResourceUrl(u)) return;
+        const k = u.replace(/\/+$/, '').toLowerCase();
+        if (seenExt.has(k)) return;
+        seenExt.add(k);
+        externalLinks.push(u);
+      };
+      if (PRIMARY_RESOURCE_HOST_REGEX.test(link)) {
+        pushExt(link);
+      }
+      for (const u of extractedBodyLinks) {
+        pushExt(u);
+      }
 
       const imageUrls = [];
       let videoUrl = null;
@@ -516,6 +656,7 @@ export async function harvestRssFeed(feedUrl, sourceName = 'RSS', maxItems = 2) 
         imageUrl,
         imageUrls,
         videoUrl,
+        externalLinks,
         hash,
       });
     }
