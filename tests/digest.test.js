@@ -83,23 +83,23 @@ test('digest.js: buildDailyDigestBulletin returns graceful empty message when no
 
   assert.strictEqual(emptyDigest.empty, true);
   assert.strictEqual(emptyDigest.count, 0);
-  assert.ok(emptyDigest.html.includes('روزنامه صبحگاهی'));
-  assert.ok(emptyDigest.html.includes('خبر مهمی برای چاپ روزنامه ثبت نشده است'));
+  assert.ok(emptyDigest.html.includes('اخبار صبحگاهی'));
+  assert.ok(emptyDigest.html.includes('خبر مهمی برای انتشار در بسته اخبار صبحگاهی ثبت نشده است'));
 });
 
-test('digest.js: buildDailyDigestBulletin builds formatted morning newspaper bulletin without duplicate date and respects showSourceLink', () => {
+test('digest.js: buildDailyDigestBulletin builds formatted morning digest «🗞️ اخبار صبحگاهی» and respects showSourceLink', () => {
   const user = { channelId: '@tech_today', footerText: '📢 کانال خبر: @tech_today', showSourceLink: true };
   const fakePosts = [
     { aiTitle: 'رونمایی از محصول فضایی', aiSummary: 'یک شرکت فضایی نسل جدید راکت خود را پرتاب کرد.', sourceName: 'Zoomit', sourceUrl: 'https://zoomit.ir/space' },
     { aiTitle: 'رشد چشمگیر اقتصاد دیجیتال', aiSummary: 'گزارش سالانه اقتصاد دیجیتال منتشر شد.', sourceName: 'Digiato', sourceUrl: 'https://digiato.com/fintech' },
   ];
 
-  const fixedDate = new Date('2026-10-31T06:30:00Z');
+  const fixedDate = new Date('2026-10-31T03:30:00Z');
   const digest = buildDailyDigestBulletin({ user, posts: fakePosts, date: fixedDate });
 
   assert.strictEqual(digest.empty, false);
   assert.strictEqual(digest.count, 2);
-  assert.ok(digest.html.includes('<b>🗞️ روزنامه صبحگاهی</b>'));
+  assert.ok(digest.html.includes('<b>🗞️ اخبار صبحگاهی</b>'));
   assert.ok(digest.html.includes('رونمایی از محصول فضایی'));
   assert.ok(digest.html.includes('رشد چشمگیر اقتصاد دیجیتال'));
   assert.ok(digest.html.includes('📢 کانال خبر: @tech_today'));
@@ -115,17 +115,21 @@ test('digest.js: buildDailyDigestBulletin builds formatted morning newspaper bul
   assert.strictEqual(digestNoSource.html.includes('https://zoomit.ir/space'), false);
 });
 
-test('digest.js: shouldPublishDailyDigestNow respects widened daytime window (07:30-22:00) and scheduleWindows', () => {
-  // Case 1: No scheduleWindows -> true during daytime hours (07:30 to 22:00 Tehran time), false at night
+test('digest.js: shouldPublishDailyDigestNow allows 07:00-12:00 Tehran window and respects scheduleWindows', () => {
+  // Case 1: No scheduleWindows -> true during 07:00 to 12:00 Tehran time, false before 07:00 and after 12:00
   const userNoSchedule = { scheduleWindows: null };
-  const morningDate = new Date('2026-06-15T05:30:00Z'); // 09:00 Tehran -> inside daytime window
-  const eveningDate = new Date('2026-06-15T14:51:00Z'); // 18:21 Tehran -> inside widened daytime window
-  const lateNightDate = new Date('2026-06-15T19:00:00Z'); // 22:30 Tehran -> outside daytime window!
-  const midnightDate = new Date('2026-06-15T21:00:00Z'); // 00:30 Tehran -> strictly outside daytime window!
+  const beforeSeven = new Date('2026-06-15T03:29:00Z'); // 06:59 Tehran -> false
+  const exactSeven = new Date('2026-06-15T03:30:00Z');  // 07:00 Tehran -> true
+  const morningDate = new Date('2026-06-15T05:30:00Z'); // 09:00 Tehran -> true
+  const noonDate = new Date('2026-06-15T08:30:00Z');    // 12:00 Tehran -> true
+  const afterNoon = new Date('2026-06-15T08:31:00Z');   // 12:01 Tehran -> false
+  const midnightDate = new Date('2026-06-15T21:00:00Z'); // 00:30 Tehran -> false
 
+  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, beforeSeven), false);
+  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, exactSeven), true);
   assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, morningDate), true);
-  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, eveningDate), true);
-  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, lateNightDate), false);
+  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, noonDate), true);
+  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, afterNoon), false);
   assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, midnightDate), false);
 
   // Case 2: User with multiple scheduleWindows (e.g. 09:00 and 18:00)
@@ -139,6 +143,88 @@ test('digest.js: shouldPublishDailyDigestNow respects widened daytime window (07
   // Outside first window (e.g. at 14:00 Tehran = 10:30 UTC)
   const outsideFirstWindow = new Date('2026-06-15T10:30:00Z');
   assert.strictEqual(shouldPublishDailyDigestNow(userWithSchedule, outsideFirstWindow), false);
+});
+
+test('digest.js: getTopDigestPostsForUser prioritizes 01:00-07:00 Tehran overnight posts and falls back to last 12h when <2', async () => {
+  resetMockDb();
+
+  await db.insert(users).values({
+    id: 30,
+    tgId: 3000,
+    name: 'OvernightTester',
+    channelId: '@overnight_chan',
+  }).run();
+
+  // Reference time: 2026-06-15 07:05 Tehran = 2026-06-15T03:35:00Z
+  // Overnight window: 01:00 Tehran (2026-06-14T21:30:00Z) to 07:00 Tehran (2026-06-15T03:30:00Z)
+  const refDate = new Date('2026-06-15T03:35:00Z');
+  const at0200Tehran = Math.floor(Date.parse('2026-06-14T22:30:00Z') / 1000);
+  const at0500Tehran = Math.floor(Date.parse('2026-06-15T01:30:00Z') / 1000);
+  const at2300PrevDay = Math.floor(Date.parse('2026-06-14T19:30:00Z') / 1000); // within last 12h, outside 01:00-07:00
+
+  await db.insert(posts).values({ id: 101, userId: 30, originalTitle: 'Overnight 1', originalHash: 'ov1', importance: 4, createdAt: at0200Tehran, status: 'draft' }).run();
+  await db.insert(posts).values({ id: 102, userId: 30, originalTitle: 'Overnight 2', originalHash: 'ov2', importance: 5, createdAt: at0500Tehran, status: 'draft' }).run();
+  await db.insert(posts).values({ id: 103, userId: 30, originalTitle: 'Evening High', originalHash: 'ev1', importance: 5, createdAt: at2300PrevDay, status: 'published' }).run();
+
+  // Since >= 2 overnight posts exist, ONLY overnight posts are selected
+  const selected = await getTopDigestPostsForUser(30, 8, null, refDate);
+  assert.strictEqual(selected.length, 2);
+  assert.strictEqual(selected[0].id, 102);
+  assert.strictEqual(selected[1].id, 101);
+});
+
+test('digest.js: sendDailyDigestForUser marks included draft posts as published when sent to channel', async () => {
+  resetMockDb();
+
+  const now = Math.floor(Date.now() / 1000);
+  await db.insert(users).values({
+    id: 40,
+    tgId: 4000,
+    name: 'PublishDigestTester',
+    channelId: '@digest_pub_chan',
+  }).run();
+
+  await db.insert(posts).values({
+    id: 201,
+    userId: 40,
+    sourceName: 'OpenAI News',
+    sourceUrl: 'https://openai.com/news/1',
+    originalTitle: 'Overnight Draft 1',
+    originalHash: 'od1',
+    aiTitle: 'خبر شبانه اول',
+    aiSummary: 'خلاصه خبر شبانه اول',
+    importance: 4,
+    createdAt: now - 1200,
+    status: 'draft',
+  }).run();
+
+  await db.insert(posts).values({
+    id: 202,
+    userId: 40,
+    sourceName: 'TechCrunch',
+    sourceUrl: 'https://techcrunch.com/2',
+    originalTitle: 'Overnight Draft 2',
+    originalHash: 'od2',
+    aiTitle: 'خبر شبانه دوم',
+    aiSummary: 'خلاصه خبر شبانه دوم',
+    importance: 5,
+    createdAt: now - 600,
+    status: 'draft',
+  }).run();
+
+  const res = await sendDailyDigestForUser(40, null, true);
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.published, true);
+  assert.strictEqual(res.count, 2);
+
+  // Verify included drafts were marked published
+  const allPosts = await db.select().from(posts).all();
+  const p201 = allPosts.find((p) => p.id === 201);
+  const p202 = allPosts.find((p) => p.id === 202);
+  assert.strictEqual(p201.status, 'published');
+  assert.strictEqual(p202.status, 'published');
+  assert.ok(p201.publishedMessageId);
+  assert.ok(p202.publishedMessageId);
 });
 
 test('digest.js: hasDailyDigestPublishedToday correctly identifies already-published daily digests', async () => {

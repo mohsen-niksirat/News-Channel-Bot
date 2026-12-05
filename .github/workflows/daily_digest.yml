@@ -2,8 +2,8 @@ name: Daily Morning Newspaper Digest
 
 on:
   schedule:
-    # Runs daily at 06:30 UTC (10:00 AM Tehran Time)
-    - cron: '30 6 * * *'
+    # Runs daily at 03:30 UTC (07:00 AM Asia/Tehran Time) for «اخبار صبحگاهی»
+    - cron: '30 3 * * *'
   workflow_dispatch: # Allows manual one-click trigger from GitHub Actions tab
 
 jobs:

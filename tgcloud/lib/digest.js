@@ -5,9 +5,9 @@
 import { db, api } from 'sdk';
 import { eq, and, or, gte } from 'sdk/db';
 import { posts } from 'schema';
-import { getUser } from 'lib/db';
+import { getUser, markPostPublished } from 'lib/db';
 import { buildBulletinPost, sendRichPostSafe, escHtml } from 'lib/rich_post';
-import { getTehranTime, isInsideScheduleWindow, parseScheduleWindows } from 'lib/schedule';
+import { getTehranTime, getTehranOvernightWindowSec, isInsideScheduleWindow, parseScheduleWindows } from 'lib/schedule';
 import { mainMenuKeyboard } from 'lib/keyboards';
 
 /**
@@ -51,51 +51,84 @@ export async function hasDailyDigestPublishedToday(userId, date = new Date()) {
 }
 
 /**
- * Selects the top N posts from the last 24 hours for a user,
- * ordered by importance DESC, then by createdAt DESC (recency).
- * Excludes rejected posts.
- * 
+ * Selects the top N posts for the morning digest («اخبار صبحگاهی»):
+ * - Prioritizes posts created between 01:00 and 07:00 Asia/Tehran today (both draft and published, excluding rejected).
+ * - If fewer than 2 items exist in the 01:00–07:00 overnight window, gracefully falls back to top posts from the last 12 hours
+ *   so the 07:00 morning digest is never empty.
+ * - Ordered by importance DESC, then createdAt DESC (recency).
+ *
  * @param {number} userId
  * @param {number} [limit=8]
  * @param {number|null} [sinceTimestamp]
+ * @param {Date} [nowDate]
  * @returns {Promise<Array>}
  */
-export async function getTopDigestPostsForUser(userId, limit = 8, sinceTimestamp = null) {
+export async function getTopDigestPostsForUser(userId, limit = 8, sinceTimestamp = null, nowDate = new Date()) {
   const u = await getUser(userId);
   const targetId = u ? u.id : userId;
-  const now = Math.floor(Date.now() / 1000);
-  const since = sinceTimestamp !== null ? sinceTimestamp : now - 24 * 3600;
+  const nowSec = Math.floor(nowDate.getTime() / 1000);
+  const overnightWin = getTehranOvernightWindowSec(nowDate);
+  const fallbackSince = nowSec - 12 * 3600;
+  const querySince = sinceTimestamp !== null ? sinceTimestamp : Math.min(overnightWin.startSec, fallbackSince);
 
   const allPosts = await db
     .select()
     .from(posts)
     .where(and(
       or(eq(posts.userId, userId), eq(posts.userId, targetId)),
-      gte(posts.createdAt, since)
+      gte(posts.createdAt, querySince)
     ))
     .limit(100)
     .all();
 
-  const candidates = allPosts.filter(
-    (p) => (p.createdAt || 0) >= since && p.status !== 'rejected'
-  );
-
-  candidates.sort((a, b) => {
+  const sortByImportanceThenRecency = (a, b) => {
     const impA = a.importance !== null && a.importance !== undefined ? Number(a.importance) : 0;
     const impB = b.importance !== null && b.importance !== undefined ? Number(b.importance) : 0;
     if (impB !== impA) {
       return impB - impA;
     }
     return (b.createdAt || 0) - (a.createdAt || 0);
-  });
+  };
 
-  return candidates.slice(0, limit);
+  const validPosts = allPosts.filter(
+    (p) =>
+      (p.createdAt || 0) >= querySince &&
+      p.status !== 'rejected' &&
+      p.sourceName !== 'newspaper' &&
+      !(p.originalHash || '').startsWith('digest_')
+  );
+
+  // If explicit sinceTimestamp was passed, return top posts since that timestamp directly
+  if (sinceTimestamp !== null) {
+    return validPosts.sort(sortByImportanceThenRecency).slice(0, limit);
+  }
+
+  // Prioritize today's overnight window (01:00 <= createdAt < 07:00 Asia/Tehran)
+  const overnightPosts = validPosts.filter(
+    (p) => (p.createdAt || 0) >= overnightWin.startSec && (p.createdAt || 0) < overnightWin.endSec
+  );
+
+  if (overnightPosts.length >= 2) {
+    return overnightPosts.sort(sortByImportanceThenRecency).slice(0, limit);
+  }
+
+  // Graceful fallback when fewer than 2 overnight items exist: include any overnight items + top posts from last 12 hours
+  const last12hPosts = validPosts.filter((p) => (p.createdAt || 0) >= fallbackSince);
+  const seenIds = new Set();
+  const merged = [];
+  for (const p of [...overnightPosts, ...last12hPosts]) {
+    if (p.id && seenIds.has(p.id)) continue;
+    if (p.id) seenIds.add(p.id);
+    merged.push(p);
+  }
+
+  return merged.sort(sortByImportanceThenRecency).slice(0, limit);
 }
 
 /**
- * Builds the daily digest post text.
+ * Builds the daily morning digest post text («🗞️ اخبار صبحگاهی»).
  * If empty, returns an object with empty: true and friendly Persian text.
- * 
+ *
  * @param {object} params
  * @param {object} params.user
  * @param {Array} params.posts
@@ -105,13 +138,13 @@ export async function getTopDigestPostsForUser(userId, limit = 8, sinceTimestamp
 export function buildDailyDigestBulletin({ user, posts = [], date = new Date(), showSourceLink }) {
   if (!posts || posts.length === 0) {
     return {
-      html: '🗞️ <b>روزنامه صبحگاهی:</b>\n\nامروز در ۲۴ ساعت گذشته خبر مهمی برای چاپ روزنامه ثبت نشده است.',
+      html: '🗞️ <b>اخبار صبحگاهی:</b>\n\nامروز در بازه شبانه خبر مهمی برای انتشار در بسته اخبار صبحگاهی ثبت نشده است.',
       empty: true,
       count: 0,
     };
   }
 
-  const bulletinTitle = '🗞️ روزنامه صبحگاهی';
+  const bulletinTitle = '🗞️ اخبار صبحگاهی';
   const footerText = user?.footerText || (user?.channelId ? `📢 کانال خبر : ${user.channelId}\n📢 کانال مرجع: @MyLeitner` : '📢 کانال خبر : @theNews_Persian\n📢 کانال مرجع: @MyLeitner');
   const includeSource = showSourceLink !== undefined
     ? (showSourceLink !== false && showSourceLink !== 0)
@@ -132,10 +165,11 @@ export function buildDailyDigestBulletin({ user, posts = [], date = new Date(), 
 }
 
 /**
- * Checks whether the daily digest should publish for this user based on scheduleWindows:
- * - If user has scheduleWindows: publishes at the FIRST window of the day (±15 min tolerance).
- * - If user does not have scheduleWindows: publishes at execution time (unrestricted).
- * 
+ * Checks whether the daily morning digest should publish for this user:
+ * - If user has scheduleWindows: publishes at the FIRST window of the day (±20 min tolerance).
+ * - If user does not have scheduleWindows: publishes from 07:00 to 12:00 Asia/Tehran (420 to 720 min),
+ *   starting right at 07:00. Once-per-day is strictly enforced by hasDailyDigestPublishedToday.
+ *
  * @param {object} user
  * @param {Date} [now]
  * @returns {boolean}
@@ -150,10 +184,8 @@ export function shouldPublishDailyDigestNow(user, now = new Date()) {
     return isInsideScheduleWindow([firstWindow], now, 20);
   }
 
-  // If no custom schedule is set, daily digest publishes during daytime hours:
-  // 07:30 to 22:00 Tehran time (450 to 1320 totalMinutes) so cron delays don't cause missed days.
-  // Once-per-day is enforced by hasDailyDigestPublishedToday; night quiet hours remain blocked.
-  return totalMinutes >= 450 && totalMinutes <= 1320;
+  // Morning digest window: 07:00 to 12:00 Tehran time (420 to 720 totalMinutes)
+  return totalMinutes >= 420 && totalMinutes <= 720;
 }
 
 /**
@@ -195,6 +227,16 @@ export async function sendDailyDigestForUser(userId, chatId = null, publishToCha
       });
       if (sent && sent.message_id) {
         published = true;
+        // Mark any included overnight draft posts as published so they are not re-published individually later today
+        for (const p of postsList) {
+          if (p.id && p.status === 'draft') {
+            try {
+              await markPostPublished(p.id, sent.message_id);
+            } catch (markErr) {
+              console.warn(`Failed to mark digest draft #${p.id} as published:`, markErr.message);
+            }
+          }
+        }
         // Record published digest in posts table to prevent duplicate publications today
         try {
           const dateStr = getTehranDateString();
@@ -202,10 +244,10 @@ export async function sendDailyDigestForUser(userId, chatId = null, publishToCha
             userId: user.id || userId,
             sourceName: 'newspaper',
             sourceUrl: user.channelId,
-            originalTitle: `روزنامه صبحگاهی (${new Date().toLocaleDateString('fa-IR')})`,
+            originalTitle: `اخبار صبحگاهی (${new Date().toLocaleDateString('fa-IR', { timeZone: 'Asia/Tehran' })})`,
             originalHash: `digest_${user.id || userId}_${dateStr}`,
-            aiTitle: 'روزنامه صبحگاهی',
-            aiSummary: `مجموعه ${digest.count} خبر برگزیده روز`,
+            aiTitle: 'اخبار صبحگاهی',
+            aiSummary: `خلاصه ${digest.count} خبر مهم بامداد`,
             formattedHtml: digest.html,
             status: 'published',
             publishedMessageId: sent.message_id,

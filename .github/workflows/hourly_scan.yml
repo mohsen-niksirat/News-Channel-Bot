@@ -2,8 +2,8 @@ name: Hourly News Scan & Publish
 
 on:
   schedule:
-    # Runs every 20 minutes at minutes 12, 32, and 52 (avoids congested minute 0 on GitHub)
-    - cron: '12,32,52 * * * *'
+    # Runs every 30 minutes at minutes 10 and 40 (less throttled by GitHub Actions than 20-min crons)
+    - cron: '10,40 * * * *'
   workflow_dispatch: # Allows manual one-click trigger from GitHub Actions tab
 
 jobs:

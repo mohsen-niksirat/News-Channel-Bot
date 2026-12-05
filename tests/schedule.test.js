@@ -4,6 +4,7 @@ import {
   isValidTimeFormat,
   parseScheduleWindows,
   getTehranTime,
+  getTehranOvernightWindowSec,
   isInsideScheduleWindow,
   isQuietNightHours,
   formatScheduleWindowsPersian,
@@ -85,25 +86,49 @@ test('schedule.js: isInsideScheduleWindow tolerance ±10 min and midnight wrap-a
   assert.strictEqual(isInsideScheduleWindow(midnightWindows, at2350, 10), false);
 });
 
-test('schedule.js: isQuietNightHours detects night quiet hours between 23:30 and 07:30 Tehran time', () => {
+test('schedule.js: isQuietNightHours detects night quiet hours between 01:00 and 07:00 Tehran time', () => {
+  // 00:30 AM Tehran -> 21:00 UTC previous day -> active (NOT quiet)
+  const at0030Am = new Date('2026-11-04T21:00:00Z');
+  assert.strictEqual(isQuietNightHours(at0030Am), false);
+
+  // 00:59 AM Tehran -> 21:29 UTC previous day -> active (NOT quiet)
+  const at0059Am = new Date('2026-11-04T21:29:00Z');
+  assert.strictEqual(isQuietNightHours(at0059Am), false);
+
+  // 01:00 AM Tehran -> 21:30 UTC previous day -> quiet hours start
+  const at0100Am = new Date('2026-11-04T21:30:00Z');
+  assert.strictEqual(isQuietNightHours(at0100Am), true);
+
   // 03:25 AM Tehran -> 23:55 UTC previous day -> quiet hours
   const at325Am = new Date('2026-11-04T23:55:00Z');
   assert.strictEqual(isQuietNightHours(at325Am), true);
 
-  // 12:57 AM Tehran -> 21:27 UTC previous day -> quiet hours
-  const at1257Am = new Date('2026-11-04T21:27:00Z');
-  assert.strictEqual(isQuietNightHours(at1257Am), true);
+  // 06:59 AM Tehran -> 03:29 UTC -> quiet hours
+  const at0659Am = new Date('2026-11-04T03:29:00Z');
+  assert.strictEqual(isQuietNightHours(at0659Am), true);
 
-  // 10:08 AM Tehran -> 06:38 UTC -> daytime (not quiet hours)
+  // 07:00 AM Tehran -> 03:30 UTC -> daytime starts (NOT quiet)
+  const at0700Am = new Date('2026-11-04T03:30:00Z');
+  assert.strictEqual(isQuietNightHours(at0700Am), false);
+
+  // 10:08 AM Tehran -> 06:38 UTC -> daytime (NOT quiet)
   const at1008Am = new Date('2026-11-04T06:38:00Z');
   assert.strictEqual(isQuietNightHours(at1008Am), false);
 
-  // 06:27 PM Tehran -> 14:57 UTC -> daytime (not quiet hours)
-  const at627Pm = new Date('2026-11-04T14:57:00Z');
-  assert.strictEqual(isQuietNightHours(at627Pm), false);
+  // 23:45 PM Tehran -> 20:15 UTC -> active evening (NOT quiet)
+  const at2345Pm = new Date('2026-11-04T20:15:00Z');
+  assert.strictEqual(isQuietNightHours(at2345Pm), false);
+});
+
+test('schedule.js: getTehranOvernightWindowSec returns exact 01:00 to 07:00 Tehran Unix seconds', () => {
+  // 2026-06-15 07:00 Tehran = 2026-06-15T03:30:00Z
+  const ref = new Date('2026-06-15T03:30:00Z');
+  const win = getTehranOvernightWindowSec(ref);
+  assert.strictEqual(win.startSec, Math.floor(Date.parse('2026-06-14T21:30:00Z') / 1000));
+  assert.strictEqual(win.endSec, Math.floor(Date.parse('2026-06-15T03:30:00Z') / 1000));
 });
 
 test('schedule.js: formatScheduleWindowsPersian outputs clear summaries', () => {
-  assert.strictEqual(formatScheduleWindowsPersian(null), 'روزانه (۰۷:۳۰ تا ۲۳:۳۰ - شب‌ها در صف بررسی)');
+  assert.strictEqual(formatScheduleWindowsPersian(null), 'روزانه (۰۷:۰۰ تا ۰۱:۰۰ بامداد - شب‌ها برای اخبار صبحگاهی ذخیره می‌شود)');
   assert.strictEqual(formatScheduleWindowsPersian(['09:00', '18:00']), 'ساعت 09:00 ، ساعت 18:00');
 });

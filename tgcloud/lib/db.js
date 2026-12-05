@@ -612,6 +612,7 @@ export async function getTodayPublishedStats(userId, nowSec = Math.floor(Date.no
       id: posts.id,
       sourceName: posts.sourceName,
       publishedAt: posts.publishedAt,
+      publishedMessageId: posts.publishedMessageId,
     })
     .from(posts)
     .where(
@@ -625,18 +626,29 @@ export async function getTodayPublishedStats(userId, nowSec = Math.floor(Date.no
 
   let lastPublishedAt = 0;
   const bySource = {};
+  const seenMessageIds = new Set();
+  let totalToday = 0;
   for (const row of rows) {
     if (row.publishedAt && row.publishedAt > lastPublishedAt) {
       lastPublishedAt = row.publishedAt;
     }
+    const msgId = row.publishedMessageId;
+    if (msgId !== null && msgId !== undefined) {
+      if (!seenMessageIds.has(msgId)) {
+        seenMessageIds.add(msgId);
+        totalToday += 1;
+      }
+    } else {
+      totalToday += 1;
+    }
     const srcKey = (row.sourceName || '').trim().toLowerCase();
-    if (srcKey) {
+    if (srcKey && srcKey !== 'newspaper') {
       bySource[srcKey] = (bySource[srcKey] || 0) + 1;
     }
   }
 
   return {
-    totalToday: rows.length,
+    totalToday,
     lastPublishedAt,
     bySource,
   };

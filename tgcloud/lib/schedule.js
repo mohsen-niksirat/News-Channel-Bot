@@ -60,15 +60,34 @@ export function getTehranTime(date = new Date()) {
 }
 
 /**
- * Checks whether the current time in Asia/Tehran is within quiet night hours (23:30 to 07:30).
- * Prevents automated channel broadcasting in the middle of the night.
+ * Computes today's overnight window (01:00 to 07:00 Asia/Tehran) in Unix seconds.
+ * Iran uses fixed UTC+03:30 (12600s, no DST).
+ * @param {Date} [date]
+ * @returns {{ startSec: number, endSec: number, midnightSec: number }}
+ */
+export function getTehranOvernightWindowSec(date = new Date()) {
+  const tehranOffset = 12600;
+  const nowSec = Math.floor(date.getTime() / 1000);
+  const tehranNow = nowSec + tehranOffset;
+  const mod = ((tehranNow % 86400) + 86400) % 86400;
+  const midnightSec = tehranNow - mod - tehranOffset;
+  return {
+    midnightSec,
+    startSec: midnightSec + 3600,     // 01:00 Asia/Tehran
+    endSec: midnightSec + 7 * 3600,   // 07:00 Asia/Tehran
+  };
+}
+
+/**
+ * Checks whether the current time in Asia/Tehran is within quiet night hours (01:00 to 07:00).
+ * Prevents automated channel broadcasting overnight; items are saved as drafts for the 07:00 morning digest.
  * @param {Date} [date]
  * @returns {boolean}
  */
 export function isQuietNightHours(date = new Date()) {
   const { totalMinutes } = getTehranTime(date);
-  // 23:30 is 1410 min, 07:30 is 450 min
-  return totalMinutes >= 1410 || totalMinutes < 450;
+  // 01:00 is 60 min, 07:00 is 420 min (inclusive 01:00, exclusive 07:00)
+  return totalMinutes >= 60 && totalMinutes < 420;
 }
 
 /**
@@ -115,7 +134,7 @@ export function isInsideScheduleWindow(windows, date = new Date(), toleranceMinu
 export function formatScheduleWindowsPersian(windows) {
   const parsed = parseScheduleWindows(windows);
   if (!parsed || parsed.length === 0) {
-    return 'روزانه (۰۷:۳۰ تا ۲۳:۳۰ - شب‌ها در صف بررسی)';
+    return 'روزانه (۰۷:۰۰ تا ۰۱:۰۰ بامداد - شب‌ها برای اخبار صبحگاهی ذخیره می‌شود)';
   }
   return parsed.map((t) => `ساعت ${t}`).join(' ، ');
 }

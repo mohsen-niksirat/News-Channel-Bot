@@ -271,10 +271,12 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   // ---------------- CASE A: Individual Rich Posts ----------------
   if (!shouldAggregate) {
     let publishedCount = 0;
+    let batchPublishedCount = 0;
     const batchAcceptedPosts = [];
     const toneAppendix = getToneSystemPrompt(user);
     const baseSystemPrompt = 'تو یک روزنامه‌نگار و نویسنده خلاق اخبار هستی. متن را روان، شیوا، فارسی و جذاب بنویس.' + toneAppendix;
     const todayStats = await getTodayPublishedStats(userId);
+    const preRunLastPublishedAt = todayStats.lastPublishedAt || 0;
 
     for (const item of candidateItems) {
       const externalLinksBlock = Array.isArray(item.externalLinks) && item.externalLinks.length > 0
@@ -447,6 +449,8 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
             todayStats,
             user,
             nowSec: Math.floor(Date.now() / 1000),
+            batchPublishedCount,
+            preRunLastPublishedAt,
           });
           if (!decision.shouldPublish) {
             console.log(`[Scanner] Editorial gate blocked "${aiTitle}" (${decision.reason}, score=${decision.compositeScore}/${decision.requiredScore})`);
@@ -468,6 +472,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
               await markPostPublished(saved.id, sent.message_id);
               todayStats.totalToday += 1;
               todayStats.lastPublishedAt = Math.floor(Date.now() / 1000);
+              batchPublishedCount += 1;
               const srcKey = (item.sourceName || '').trim().toLowerCase();
               if (srcKey) todayStats.bySource[srcKey] = (todayStats.bySource[srcKey] || 0) + 1;
             }

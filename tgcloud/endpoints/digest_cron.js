@@ -1,5 +1,5 @@
 // NewsStudio 2026 — Daily Digest Cron Endpoint
-// Runs once daily (e.g. 06:30 UTC via daily_digest.yml) to generate and publish the morning newspaper
+// Runs once daily at 03:30 UTC (07:00 AM Asia/Tehran) via daily_digest.yml to publish «🗞️ اخبار صبحگاهی»
 
 import { db } from 'sdk';
 import { users } from 'schema';

@@ -41,64 +41,132 @@ test('editorial: blocks non-breaking item when daily cap is reached', () => {
   assert.equal(res.reason, 'daily_cap_reached');
 });
 
-test('editorial: dynamic pacing raises requiredScore at 50% and 80% quota', () => {
+test('editorial: dynamic pacing raises requiredScore at 50% (+0.5) and 80% (+1) quota, with default base 6', () => {
   const nowSec = 1700000000;
 
-  // At 50% (5/10), requiredScore = 7 + 1 = 8
+  // Default baseMinScore = 6 when user.minEditorialScore is unset
+  const earlyDefault = evaluateEditorialDecision({
+    item: { sourceName: 'RandomBlog', imageUrl: 'https://example.com/a.jpg' },
+    importance: 3,
+    viralScore: 7, // (3*2)*0.5 + 7*0.4 + 0.5 = 3 + 2.8 + 0.5 = 6.3 >= 6
+    todayStats: { totalToday: 1, lastPublishedAt: nowSec - 4000, bySource: {} },
+    user: { maxPostsPerDay: 10 },
+    nowSec,
+  });
+  assert.equal(earlyDefault.requiredScore, 6);
+  assert.equal(earlyDefault.shouldPublish, true);
+
+  // At 50% (5/10), requiredScore = 7 + 0.5 = 7.5
   const midDay = evaluateEditorialDecision({
     item: { sourceName: 'RandomBlog' },
     importance: 4,
-    viralScore: 8, // 4 + 3.2 = 7.2 < 8
+    viralScore: 8, // 4 + 3.2 - 0.5 (text-only penalty) = 6.7 < 7.5
     todayStats: { totalToday: 5, lastPublishedAt: nowSec - 4000, bySource: {} },
     user: { maxPostsPerDay: 10, minEditorialScore: 7 },
     nowSec,
   });
-  assert.equal(midDay.requiredScore, 8);
+  assert.equal(midDay.requiredScore, 7.5);
   assert.equal(midDay.shouldPublish, false);
   assert.equal(midDay.reason, 'below_editorial_threshold');
 
-  // At 80% (8/10), requiredScore = 7 + 1.5 = 8.5
+  // At 80% (8/10), requiredScore = 7 + 1 = 8
   const lateDay = evaluateEditorialDecision({
-    item: { sourceName: 'OpenAI News', imageUrl: 'https://example.com/a.jpg' },
+    item: { sourceName: 'RandomBlog', imageUrl: 'https://example.com/a.jpg' },
     importance: 4,
-    viralScore: 8, // 4 + 3.2 + 0.5 + 0.5 = 8.2 < 8.5
+    viralScore: 8, // 4 + 3.2 + 0.5 = 7.7 < 8
     todayStats: { totalToday: 8, lastPublishedAt: nowSec - 4000, bySource: {} },
     user: { maxPostsPerDay: 10, minEditorialScore: 7 },
     nowSec,
   });
-  assert.equal(lateDay.requiredScore, 8.5);
+  assert.equal(lateDay.requiredScore, 8);
   assert.equal(lateDay.shouldPublish, false);
   assert.equal(lateDay.reason, 'below_editorial_threshold');
 });
 
-test('editorial: enforces per-source diversity cap (max 2 per source per day)', () => {
+test('editorial: enforces per-source diversity cap (max 3 per source per day)', () => {
   const nowSec = 1700000000;
-  const res = evaluateEditorialDecision({
+  // 2 posts from same source today -> still allowed
+  const secondAllowed = evaluateEditorialDecision({
     item: { sourceName: 'Zoomit', imageUrl: 'https://example.com/a.jpg' },
     importance: 4,
     viralScore: 9,
     todayStats: { totalToday: 3, lastPublishedAt: nowSec - 4000, bySource: { zoomit: 2 } },
-    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    user: { maxPostsPerDay: 10, minEditorialScore: 6 },
+    nowSec,
+  });
+  assert.equal(secondAllowed.shouldPublish, true);
+
+  // 3 posts from same source today -> blocked
+  const thirdBlocked = evaluateEditorialDecision({
+    item: { sourceName: 'Zoomit', imageUrl: 'https://example.com/a.jpg' },
+    importance: 4,
+    viralScore: 9,
+    todayStats: { totalToday: 4, lastPublishedAt: nowSec - 4000, bySource: { zoomit: 3 } },
+    user: { maxPostsPerDay: 10, minEditorialScore: 6 },
     nowSec,
   });
 
-  assert.equal(res.shouldPublish, false);
-  assert.equal(res.reason, 'source_cap_reached');
+  assert.equal(thirdBlocked.shouldPublish, false);
+  assert.equal(thirdBlocked.reason, 'source_cap_reached');
 });
 
-test('editorial: enforces 45-minute (2700s) minimum spacing for non-breaking posts', () => {
+test('editorial: enforces 45-minute spacing between separate runs, but allows daytime catch-up batch (2 posts/run, 3 if >3h gap)', () => {
   const nowSec = 1700000000;
-  const res = evaluateEditorialDecision({
+  // Separate cron run only 20 min after previous post -> blocked
+  const tooSoonRun = evaluateEditorialDecision({
     item: { sourceName: 'OpenAI News', imageUrl: 'https://example.com/a.jpg' },
     importance: 4,
     viralScore: 10,
     todayStats: { totalToday: 1, lastPublishedAt: nowSec - 1200, bySource: {} },
-    user: { maxPostsPerDay: 10, minEditorialScore: 7 },
+    user: { maxPostsPerDay: 10, minEditorialScore: 6 },
     nowSec,
+    batchPublishedCount: 0,
+    preRunLastPublishedAt: nowSec - 1200,
   });
+  assert.equal(tooSoonRun.shouldPublish, false);
+  assert.equal(tooSoonRun.reason, 'min_spacing');
 
-  assert.equal(res.shouldPublish, false);
-  assert.equal(res.reason, 'min_spacing');
+  // Same scan run: item #2 (batchPublishedCount=1) after preRunLastPublishedAt was 1h ago -> allowed!
+  const secondInBatch = evaluateEditorialDecision({
+    item: { sourceName: 'TechCrunch', imageUrl: 'https://example.com/b.jpg' },
+    importance: 4,
+    viralScore: 8,
+    todayStats: { totalToday: 2, lastPublishedAt: nowSec - 5, bySource: {} },
+    user: { maxPostsPerDay: 10, minEditorialScore: 6 },
+    nowSec,
+    batchPublishedCount: 1,
+    preRunLastPublishedAt: nowSec - 3600,
+  });
+  assert.equal(secondInBatch.shouldPublish, true);
+  assert.equal(secondInBatch.reason, 'approved');
+
+  // Same scan run: item #3 (batchPublishedCount=2) when preRunLastPublishedAt was only 1h ago -> blocked
+  const thirdNormalBatch = evaluateEditorialDecision({
+    item: { sourceName: 'The Verge', imageUrl: 'https://example.com/c.jpg' },
+    importance: 4,
+    viralScore: 8,
+    todayStats: { totalToday: 3, lastPublishedAt: nowSec - 5, bySource: {} },
+    user: { maxPostsPerDay: 10, minEditorialScore: 6 },
+    nowSec,
+    batchPublishedCount: 2,
+    preRunLastPublishedAt: nowSec - 3600,
+  });
+  assert.equal(thirdNormalBatch.shouldPublish, false);
+  assert.equal(thirdNormalBatch.reason, 'min_spacing');
+
+  // Catch-up scan run (>3h since last post): item #3 (batchPublishedCount=2) -> allowed!
+  const thirdCatchUpBatch = evaluateEditorialDecision({
+    item: { sourceName: 'The Verge', imageUrl: 'https://example.com/c.jpg' },
+    importance: 4,
+    viralScore: 8,
+    todayStats: { totalToday: 3, lastPublishedAt: nowSec - 5, bySource: {} },
+    user: { maxPostsPerDay: 10, minEditorialScore: 6 },
+    nowSec,
+    batchPublishedCount: 2,
+    preRunLastPublishedAt: nowSec - 4 * 3600,
+  });
+  assert.equal(thirdCatchUpBatch.shouldPublish, true);
+  assert.equal(thirdCatchUpBatch.reason, 'approved');
 });
 
 test('editorial: breaking news (importance >= 5 && viralScore >= 9) overrides daily cap, source cap, and 45-min spacing when >= 5 min apart', () => {

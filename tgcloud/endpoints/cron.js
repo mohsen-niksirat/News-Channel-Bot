@@ -2,7 +2,7 @@ import { api, db } from 'sdk';
 import { eq } from 'sdk/db';
 import { users } from 'schema';
 import { runScanForUser } from 'lib/scanner';
-import { isInsideScheduleWindow, isQuietNightHours, parseScheduleWindows } from 'lib/schedule';
+import { isInsideScheduleWindow, isQuietNightHours, parseScheduleWindows, getTehranTime, getTehranOvernightWindowSec } from 'lib/schedule';
 import { shouldPublishDailyDigestNow, sendDailyDigestForUser, hasDailyDigestPublishedToday } from 'lib/digest';
 import { runNightlyKeyHealthCheck } from 'lib/health_check';
 import { getDraftPosts, markPostPublished, getTodayPublishedStats, getUserSources, addSource, updateUser, DEFAULT_GLOBAL_SOURCES } from 'lib/db';
@@ -98,19 +98,46 @@ export default async function (input, ctx) {
     for (const u of candidateUsers) {
       console.log('cron: checking user', u.tgId, 'channel:', u.channelId, 'autoPublish:', u.autoPublish, 'scheduleWindows:', u.scheduleWindows);
 
-      // Schedule window calculation (Asia/Tehran) with 20-min tolerance & quiet hours guard
+      // Schedule window calculation (Asia/Tehran) with 20-min tolerance & quiet hours guard (01:00–07:00)
+      const nowDate = new Date();
+      const tehranNow = getTehranTime(nowDate);
       const hasCustomSchedule = Boolean(parseScheduleWindows(u.scheduleWindows));
-      const insideWindow = isInsideScheduleWindow(u.scheduleWindows, new Date(), 20);
-      const isQuiet = !hasCustomSchedule && isQuietNightHours(new Date());
+      const insideWindow = isInsideScheduleWindow(u.scheduleWindows, nowDate, 20);
+      const isQuiet = !hasCustomSchedule && isQuietNightHours(nowDate);
       const draftOnly = !insideWindow || isQuiet;
 
       try {
-        // 1. If autoPublish is active and we are inside daytime/schedule window, flush at most 1 pending overnight draft first
+        // 0. Morning Digest («اخبار صبحگاهی») backup trigger between 07:00 and 12:00 Tehran time
+        const isMorningDigestWindow = tehranNow.totalMinutes >= 420 && tehranNow.totalMinutes < 720;
+        let digestPublishedToday = await hasDailyDigestPublishedToday(u.tgId, nowDate);
+        let morningDigestSent = false;
+        if (isMorningDigestWindow && u.channelId && u.autoPublish && !digestPublishedToday) {
+          try {
+            console.log(`cron: morning digest backup trigger for ${u.tgId} at ${tehranNow.timeStr} Tehran`);
+            const digestRes = await sendDailyDigestForUser(u.tgId, null, true);
+            if (digestRes?.published) {
+              morningDigestSent = true;
+              digestPublishedToday = true;
+            }
+          } catch (digErr) {
+            console.warn(`cron: morning digest backup error for ${u.tgId}:`, digErr.message);
+          }
+        }
+
+        // 1. If autoPublish is active and we are inside daytime/schedule window, flush at most 1 pending draft
+        //    (skipping today's 01:00–07:00 overnight drafts if the morning digest hasn't run yet)
         let flushedDrafts = 0;
         if (u.autoPublish && u.channelId && !draftOnly) {
-          const pendingDrafts = await getDraftPosts(u.tgId, 5);
+          const pendingDrafts = await getDraftPosts(u.tgId, 10);
+          const overnightWin = getTehranOvernightWindowSec(nowDate);
+          const flushableDrafts = pendingDrafts.filter((d) => {
+            if (!digestPublishedToday && (d.createdAt || 0) >= overnightWin.startSec && (d.createdAt || 0) < overnightWin.endSec) {
+              return false;
+            }
+            return true;
+          });
           const todayStats = await getTodayPublishedStats(u.tgId);
-          for (const draft of pendingDrafts.slice(0, 1)) {
+          for (const draft of flushableDrafts.slice(0, 1)) {
             try {
               const decision = evaluateEditorialDecision({
                 item: draft,
@@ -146,8 +173,10 @@ export default async function (input, ctx) {
         }
 
         // 2. Scan least-recently scanned sources in round-robin order
-        console.log(`cron: calling runScanForUser for ${u.tgId} (insideWindow=${insideWindow}, isQuiet=${isQuiet}, draftOnly=${draftOnly}, flushedDrafts=${flushedDrafts})`);
-        await runScanForUser(u.tgId, null, { draftOnly, skipDraftFlush: true, maxSources: 6, maxItems: 3 });
+        const scanMaxSources = draftOnly ? 6 : 8;
+        const scanMaxItems = 4;
+        console.log(`cron: calling runScanForUser for ${u.tgId} (insideWindow=${insideWindow}, isQuiet=${isQuiet}, draftOnly=${draftOnly}, flushedDrafts=${flushedDrafts}, morningDigestSent=${morningDigestSent}, maxSources=${scanMaxSources}, maxItems=${scanMaxItems})`);
+        await runScanForUser(u.tgId, null, { draftOnly, skipDraftFlush: true, maxSources: scanMaxSources, maxItems: scanMaxItems });
         console.log('cron: finished runScanForUser for', u.tgId);
         results.push({
           tgId: u.tgId,
@@ -156,6 +185,7 @@ export default async function (input, ctx) {
           insideWindow,
           isQuiet,
           draftOnly,
+          morningDigestSent,
           flushedDrafts,
           status: 'scanned',
         });
