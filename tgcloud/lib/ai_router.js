@@ -160,16 +160,18 @@ export async function markKeyResult(keyId, success, statusCode = 200) {
 /**
  * Calls Gemini via Google's official OpenAI-compatible endpoint
  */
-async function callGemini(apiKey, model, systemPrompt, userPrompt, maxTokens = 800) {
+async function callGemini(apiKey, model, systemPrompt, userPrompt, maxTokens = 800, deadlineMs = null) {
   const url = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
   const candidateModels = [
     model && !model.includes('1.5') && !model.includes('2.0') ? model : 'gemini-3.1-flash-lite',
     'gemini-3.1-flash-lite',
+    'gemini-2.5-flash',
     'gemma-4-26b-a4b-it',
   ].filter((m, i, arr) => m && arr.indexOf(m) === i);
 
   let lastErr = null;
   for (const m of candidateModels) {
+    if (deadlineMs && Date.now() >= deadlineMs) break;
     const messages = [];
     if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
     messages.push({ role: 'user', content: userPrompt });
@@ -187,7 +189,7 @@ async function callGemini(apiKey, model, systemPrompt, userPrompt, maxTokens = 8
           temperature: 0.3,
           max_tokens: maxTokens,
         }),
-        signal: (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? AbortSignal.timeout(12000) : undefined,
+        signal: (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? AbortSignal.timeout(8000) : undefined,
       });
 
       if (!res.ok) {
@@ -241,7 +243,7 @@ async function callOpenAICompatible(baseUrl, apiKey, model, systemPrompt, userPr
       temperature: 0.3,
       max_tokens: maxTokens,
     }),
-    signal: (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? AbortSignal.timeout(12000) : undefined,
+    signal: (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? AbortSignal.timeout(8000) : undefined,
   });
 
   if (!res.ok) {
@@ -275,6 +277,7 @@ export async function generateNewsRewrite({
   userId = null,
   routingPolicy = 'fallback',
   maxTokens = 800,
+  deadlineMs = null,
 }) {
   if (!userId) {
     throw new Error('شناسه کاربر جهت استفاده از کلیدهای اختصاصی مشخص نیست');
@@ -302,14 +305,17 @@ export async function generateNewsRewrite({
   let lastError = null;
 
   for (const provider of providerChain) {
+    if (deadlineMs && Date.now() >= deadlineMs) break;
     // Check if custom provider
     let customProv = null;
     if (provider.startsWith('c_')) {
       customProv = await getCustomProviderBySlug(provider);
     }
 
-    // Try up to 3 keys per provider in the pool
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // Try up to 2 keys per provider when deadlineMs is set, else 3
+    const maxAttempts = deadlineMs ? 2 : 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (deadlineMs && Date.now() >= deadlineMs) break;
       const keyRow = await getNextAvailableKey(provider, userId, routingPolicy);
       if (!keyRow) break; // No keys available for this provider, try next in chain
 
@@ -327,7 +333,7 @@ export async function generateNewsRewrite({
       try {
         let result = null;
         if (provider === 'gemini') {
-          result = await callGemini(keyRow.apiKey, model, systemPrompt, userPrompt, maxTokens);
+          result = await callGemini(keyRow.apiKey, model, systemPrompt, userPrompt, maxTokens, deadlineMs);
         } else {
           let baseUrl = keyRow.baseUrl;
           if (!baseUrl) {

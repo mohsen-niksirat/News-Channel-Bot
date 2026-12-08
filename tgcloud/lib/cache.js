@@ -84,7 +84,11 @@ export async function cachedFetchText(url, options = {}, fetchFn = fetch, cache 
     }
   }
 
-  const res = await fetchFn(url, options);
+  const fetchOpts = { ...options };
+  if (!fetchOpts.signal && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    fetchOpts.signal = AbortSignal.timeout(5000);
+  }
+  const res = await fetchFn(url, fetchOpts);
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
   }

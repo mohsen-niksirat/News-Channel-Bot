@@ -34,15 +34,33 @@ import { mainMenuKeyboard, reviewPostKeyboard } from 'lib/keyboards';
 import { getToneSystemPrompt, parseAiNewsJson } from 'lib/tones';
 import { parseSourceCategories } from 'lib/categories';
 
+function withTimeout(promise, ms, fallbackValue = null) {
+  if (typeof setTimeout !== 'function' || !ms || ms <= 0) {
+    return promise;
+  }
+  let timerId;
+  const timeoutPromise = new Promise((resolve) => {
+    timerId = setTimeout(() => resolve(fallbackValue), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timerId !== undefined && typeof clearTimeout === 'function') {
+      clearTimeout(timerId);
+    }
+  });
+}
+
 export async function runScanForUser(userId, chatId = null, options = {}) {
+  const scanStartMs = Date.now();
   const user = await getUser(userId);
   if (!user) return;
 
   const draftOnly = Boolean(options?.draftOnly);
   const skipDraftFlush = Boolean(options?.skipDraftFlush);
   const notifyChat = chatId || userId;
-  const maxSourcesLimit = options?.maxSources || 8;
-  const maxItemsLimit = options?.maxItems || 5;
+  const maxSourcesLimit = options?.maxSources !== undefined ? options.maxSources : 8;
+  const maxItemsLimit = options?.maxItems !== undefined ? options.maxItems : 5;
+  const timeBudgetMs = options?.timeBudgetMs || (chatId ? 25000 : 20000);
+  const hasTimeBudget = (reserveMs = 0) => (Date.now() - scanStartMs) < (timeBudgetMs - reserveMs);
 
   let loadingMsgId = null;
 
@@ -115,12 +133,10 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   const harvestPromises = sourcesToScan.map(async (src) => {
     try {
       await updateSourceLastScanned(src.id, nowSec);
-      let harvested = [];
-      if (src.type === 'rss') {
-        harvested = await harvestRssFeed(src.urlOrHandle, src.name, 3);
-      } else {
-        harvested = await harvestTelegramChannel(src.urlOrHandle, 3);
-      }
+      const harvestCall = src.type === 'rss'
+        ? harvestRssFeed(src.urlOrHandle, src.name, 3)
+        : harvestTelegramChannel(src.urlOrHandle, 3);
+      const harvested = await withTimeout(harvestCall, 5000, []);
       return { src, items: Array.isArray(harvested) ? harvested : [] };
     } catch (err) {
       console.warn(`Source harvest failed for ${src.name}:`, err.message);
@@ -175,29 +191,35 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   }
 
   // For RSS articles with fewer than 2 images or no video, extract article media (multi-photo + og:video) in parallel
-  const mediaPromises = candidateItems
-    .filter((item) => (!item.imageUrls || item.imageUrls.length < 2) && !item.videoUrl && item.url && !item.url.includes('t.me'))
-    .map(async (item) => {
-      try {
-        const media = await extractArticleMedia(item.url);
-        if (media.videoUrl && !item.videoUrl) {
-          item.videoUrl = media.videoUrl;
-        }
-        if (media.imageUrls && media.imageUrls.length > 0) {
-          const merged = [...(item.imageUrls || (item.imageUrl ? [item.imageUrl] : []))];
-          for (const img of media.imageUrls) {
-            if (!merged.includes(img) && merged.length < 6) merged.push(img);
+  // Only run in manual scans (chatId) and when harvest took <= 7s so slow article fetches never block cron's 30s gateway
+  if (chatId && Date.now() - scanStartMs <= 7000) {
+    const mediaPromises = candidateItems
+      .filter((item) => (!item.imageUrls || item.imageUrls.length < 2) && !item.videoUrl && item.url && !item.url.includes('t.me'))
+      .map(async (item) => {
+        try {
+          const media = await withTimeout(extractArticleMedia(item.url), 4000, null);
+          if (!media) return;
+          if (media.videoUrl && !item.videoUrl) {
+            item.videoUrl = media.videoUrl;
           }
-          item.imageUrls = merged;
-          if (!item.imageUrl) item.imageUrl = merged[0] || null;
-        } else if (media.imageUrl && !item.imageUrl) {
-          item.imageUrl = media.imageUrl;
-          item.imageUrls = [media.imageUrl];
-        }
-      } catch {}
-    });
-  if (mediaPromises.length > 0) {
-    await Promise.allSettled(mediaPromises);
+          if (media.imageUrls && media.imageUrls.length > 0) {
+            const merged = [...(item.imageUrls || (item.imageUrl ? [item.imageUrl] : []))];
+            for (const img of media.imageUrls) {
+              if (!merged.includes(img) && merged.length < 6) merged.push(img);
+            }
+            item.imageUrls = merged;
+            if (!item.imageUrl) item.imageUrl = merged[0] || null;
+          } else if (media.imageUrl && !item.imageUrl) {
+            item.imageUrl = media.imageUrl;
+            item.imageUrls = [media.imageUrl];
+          }
+        } catch {}
+      });
+    if (mediaPromises.length > 0) {
+      await Promise.allSettled(mediaPromises);
+    }
+  } else {
+    console.log(`[Scanner] Skipping extractArticleMedia (elapsed=${Date.now() - scanStartMs}ms > 9000ms)`);
   }
 
   // Helper: Flush queued overnight drafts when auto-publish is active during daytime
@@ -278,11 +300,14 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
     const todayStats = await getTodayPublishedStats(userId);
     const preRunLastPublishedAt = todayStats.lastPublishedAt || 0;
 
-    for (const item of candidateItems) {
-      const externalLinksBlock = Array.isArray(item.externalLinks) && item.externalLinks.length > 0
-        ? `\nلینک‌های موجود در متن خبر: ${item.externalLinks.join(', ')}`
-        : '';
-      const prompt = `شما سردبیر حرفه‌ای کانال تخصصی فناوری و هوش مصنوعی تلگرام (@theNews_Persian) هستید. خبر زیر را به یک پست باکیفیت، اصیل و بهینه‌شده برای بخش Explore (For You) تلگرام تبدیل کن:
+    // Parallelize AI rewrites across candidate items to cut 2-3 sequential calls from ~15s down to ~4-6s
+    const rewriteResults = hasTimeBudget()
+      ? await Promise.allSettled(
+          candidateItems.map(async (item) => {
+            const externalLinksBlock = Array.isArray(item.externalLinks) && item.externalLinks.length > 0
+              ? `\nلینک‌های موجود در متن خبر: ${item.externalLinks.join(', ')}`
+              : '';
+            const prompt = `شما سردبیر حرفه‌ای کانال تخصصی فناوری و هوش مصنوعی تلگرام (@theNews_Persian) هستید. خبر زیر را به یک پست باکیفیت، اصیل و بهینه‌شده برای بخش Explore (For You) تلگرام تبدیل کن:
 منبع: ${item.sourceName}
 عنوان: ${item.title}
 متن: ${item.content}${externalLinksBlock}
@@ -314,35 +339,59 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
 }
 (importance یک عدد صحیح بین ۱ تا ۵ است؛ عدد ۵ فقط و فقط برای خبرهای فوری و بزرگ فناوری/هوش مصنوعی مانند معرفی مدل‌های مرزی جدید AI، خرید/ادغام‌های کلان، یا آسیب‌پذیری‌های بحرانی Zero-Day است و اخبار عادی باید ۳ یا ۴ باشند. viralScore یک عدد صحیح بین ۱ تا ۱۰ است که میزان جذابیت، تازگی و پتانسیل فوروارد شدن را نشان می‌دهد. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ، اسپم، معرفی فیلترشکن، فروشگاه، فروش اشتراک/اکانت یا کد تخفیف است isAd را true قرار بده. اگر متن بی‌ربط به اخبار فناوری مانند دانستنی‌های علمی تکراری/کتاب‌درسی، سیاست آمریکا/کنترل اسلحه/لایحه کنگره، قیمت طلا، مطالب زرد یا تیزر مبهم بدون لینک و جزئیات فنی است isOffTopic را true قرار بده. مهم: خلاصه و نکات باید فشرده و گیرا باشند تا بدون بریدگی در کپشن تصویری ۱۰۲۴ کاراکتری تلگرام قرار گیرند)`;
 
+            const remainingMs = Math.min(10000, Math.max(3000, timeBudgetMs - (Date.now() - scanStartMs) - 2000));
+            const aiRes = await withTimeout(
+              generateNewsRewrite({
+                systemPrompt: baseSystemPrompt,
+                userPrompt: prompt,
+                preferredProvider: user.preferredAiProvider || 'gemini',
+                preferredModel: user.preferredModel || 'gemini-3.1-flash-lite',
+                userId: userId,
+                routingPolicy: user.routingPolicy || 'fallback',
+                maxTokens: chatId ? 1200 : 750,
+                deadlineMs: scanStartMs + timeBudgetMs - 2000,
+              }),
+              remainingMs,
+              null
+            );
+            if (!aiRes) {
+              throw new Error(`AI rewrite timed out after ${remainingMs}ms`);
+            }
+
+            let parsed = parseAiNewsJson(aiRes.text);
+
+            // One-time retry on format drift if parse failed and time budget allows
+            if (!parsed.success && hasTimeBudget(3000)) {
+              try {
+                const retryRes = await generateNewsRewrite({
+                  systemPrompt: baseSystemPrompt,
+                  userPrompt: prompt + '\n\nمهم: فقط یک شیء JSON معتبر بده، بدون هیچ متن اضافه. در صورت عدم توانایی، دقیقاً از فرمت [TITLE]: ... و [SUMMARY]: ... استفاده کن.',
+                  preferredProvider: user.preferredAiProvider || 'gemini',
+                  preferredModel: user.preferredModel || 'gemini-3.1-flash-lite',
+                  userId: userId,
+                  routingPolicy: user.routingPolicy || 'fallback',
+                  maxTokens: chatId ? 1200 : 750,
+                });
+                parsed = parseAiNewsJson(retryRes.text);
+              } catch {}
+            }
+
+            return { item, parsed };
+          })
+        )
+      : [];
+
+    for (const settled of rewriteResults) {
+      if (!hasTimeBudget()) {
+        console.log(`[Scanner] Stopping Case A post-rewrite loop (elapsed=${Date.now() - scanStartMs}ms >= ${timeBudgetMs}ms)`);
+        break;
+      }
+      if (settled.status !== 'fulfilled') {
+        console.error('AI generation failed in Case A:', settled.reason?.message || settled.reason);
+        continue;
+      }
+      const { item, parsed } = settled.value;
       try {
-        const aiRes = await generateNewsRewrite({
-          systemPrompt: baseSystemPrompt,
-          userPrompt: prompt,
-          preferredProvider: user.preferredAiProvider || 'gemini',
-          preferredModel: user.preferredModel || 'gemini-3.1-flash-lite',
-          userId: userId,
-          routingPolicy: user.routingPolicy || 'fallback',
-          maxTokens: 1200,
-        });
-
-        let parsed = parseAiNewsJson(aiRes.text);
-
-        // One-time retry on format drift if parse failed
-        if (!parsed.success) {
-          try {
-            const retryRes = await generateNewsRewrite({
-              systemPrompt: baseSystemPrompt,
-              userPrompt: prompt + '\n\nمهم: فقط یک شیء JSON معتبر بده، بدون هیچ متن اضافه. در صورت عدم توانایی، دقیقاً از فرمت [TITLE]: ... و [SUMMARY]: ... استفاده کن.',
-              preferredProvider: user.preferredAiProvider || 'gemini',
-              preferredModel: user.preferredModel || 'gemini-3.1-flash-lite',
-              userId: userId,
-              routingPolicy: user.routingPolicy || 'fallback',
-              maxTokens: 1200,
-            });
-            parsed = parseAiNewsJson(retryRes.text);
-          } catch {}
-        }
-
         const aiTitle = parsed.title || item.title;
         const aiSummary = parsed.summary || item.title;
         const importance = parsed.importance;
@@ -514,11 +563,15 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
   const toneAppendix = getToneSystemPrompt(user);
   const bulletinSystemPrompt = 'تو سردبیر خبر هستی. کوتاه، پرانرژی و روان بنویس.' + toneAppendix;
 
-  for (const item of candidateItems.slice(0, 4)) {
-    const externalLinksBlock = Array.isArray(item.externalLinks) && item.externalLinks.length > 0
-      ? `\nلینک‌های موجود در متن خبر: ${item.externalLinks.join(', ')}`
-      : '';
-    const prompt = `این خبر را در ۱ تیتر جذاب فارسی و حداکثر ۲ خط چکیده روان بازنویسی کن:
+  // Parallelize AI rewrites across bulletin items to cut 3-4 sequential calls from ~20s down to ~4-6s
+  const bulletinCandidates = candidateItems.slice(0, 4);
+  const bulletinRewriteResults = hasTimeBudget()
+    ? await Promise.allSettled(
+        bulletinCandidates.map(async (item) => {
+          const externalLinksBlock = Array.isArray(item.externalLinks) && item.externalLinks.length > 0
+            ? `\nلینک‌های موجود در متن خبر: ${item.externalLinks.join(', ')}`
+            : '';
+          const prompt = `این خبر را در ۱ تیتر جذاب فارسی و حداکثر ۲ خط چکیده روان بازنویسی کن:
 منبع: ${item.sourceName}
 عنوان: ${item.title}
 متن: ${item.content}${externalLinksBlock}
@@ -539,31 +592,55 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
 }
 (فقط اگر در لینک‌های موجود در متن خبر لینک رسمی پروژه/ابزار/گیت‌هاب/مدل/مقاله وجود دارد آن را در resourceUrl و برچسب کوتاه فارسی را در resourceLabel قرار بده؛ هرگز لینک اختراع نکن و لینک t.me نگذار. اگر resourceUrl خالی است عبارت «از لینک زیر» ننویس. importance یک عدد صحیح بین ۱ تا ۵ است؛ عدد ۵ فقط برای خبرهای فوری و بزرگ فناوری/AI مانند مدل‌های مرزی جدید، خریدهای کلان یا آسیب‌پذیری‌های Zero-Day است و اخبار عادی ۳ یا ۴ هستند. viralScore یک عدد صحیح بین ۱ تا ۱۰ است. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ/اسپم/فروشگاه/فروش اشتراک یا کد تخفیف است isAd را true و اگر بی‌ربط مانند دانستنی‌های علمی کتاب‌درسی، سیاست آمریکا/کنترل اسلحه یا تیزر مبهم بدون لینک و جزئیات فنی است isOffTopic را true قرار بده)`;
 
+          const remainingMs = Math.min(10000, Math.max(3000, timeBudgetMs - (Date.now() - scanStartMs) - 2000));
+          const aiRes = await withTimeout(
+            generateNewsRewrite({
+              systemPrompt: bulletinSystemPrompt,
+              userPrompt: prompt,
+              preferredProvider: user.preferredAiProvider || 'gemini',
+              preferredModel: user.preferredModel || 'gemini-3.1-flash-lite',
+              userId: userId,
+              routingPolicy: user.routingPolicy || 'fallback',
+              deadlineMs: scanStartMs + timeBudgetMs - 2000,
+            }),
+            remainingMs,
+            null
+          );
+          if (!aiRes) {
+            throw new Error(`AI bulletin rewrite timed out after ${remainingMs}ms`);
+          }
+
+          let parsed = parseAiNewsJson(aiRes.text);
+          if (!parsed.success && hasTimeBudget(3000)) {
+            try {
+              const retryRes = await generateNewsRewrite({
+                systemPrompt: bulletinSystemPrompt,
+                userPrompt: prompt + '\n\nمهم: فقط خروجی معتبر JSON ارسال کن.',
+                preferredProvider: user.preferredAiProvider || 'gemini',
+                preferredModel: user.preferredModel || 'gemini-3.1-flash-lite',
+                userId: userId,
+                routingPolicy: user.routingPolicy || 'fallback',
+              });
+              parsed = parseAiNewsJson(retryRes.text);
+            } catch {}
+          }
+
+          return { item, parsed };
+        })
+      )
+    : [];
+
+  for (const settled of bulletinRewriteResults) {
+    if (!hasTimeBudget()) {
+      console.log(`[Scanner] Stopping Case B post-rewrite loop (elapsed=${Date.now() - scanStartMs}ms >= ${timeBudgetMs}ms)`);
+      break;
+    }
+    if (settled.status !== 'fulfilled') {
+      console.error('AI summary failed in bulletin:', settled.reason?.message || settled.reason);
+      continue;
+    }
+    const { item, parsed } = settled.value;
     try {
-      const aiRes = await generateNewsRewrite({
-        systemPrompt: bulletinSystemPrompt,
-        userPrompt: prompt,
-        preferredProvider: user.preferredAiProvider || 'gemini',
-        preferredModel: user.preferredModel || 'gemini-3.1-flash-lite',
-        userId: userId,
-        routingPolicy: user.routingPolicy || 'fallback',
-      });
-
-      let parsed = parseAiNewsJson(aiRes.text);
-      if (!parsed.success) {
-        try {
-          const retryRes = await generateNewsRewrite({
-            systemPrompt: bulletinSystemPrompt,
-            userPrompt: prompt + '\n\nمهم: فقط خروجی معتبر JSON ارسال کن.',
-            preferredProvider: user.preferredAiProvider || 'gemini',
-            preferredModel: user.preferredModel || 'gemini-3.1-flash-lite',
-            userId: userId,
-            routingPolicy: user.routingPolicy || 'fallback',
-          });
-          parsed = parseAiNewsJson(retryRes.text);
-        } catch {}
-      }
-
       const aiTitle = parsed.title || item.title;
       const aiSummary = parsed.summary || item.title;
       const importance = parsed.importance;
@@ -678,9 +755,9 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
     showSourceLink: user.showSourceLink !== false && user.showSourceLink !== 0,
   });
 
-  // If autoPublish is ON and not in draftOnly mode, publish bulletin post to the channel
+  // If autoPublish is ON and not in draftOnly mode, publish bulletin post to the channel (if time budget allows)
   const canAutoPublish = user.autoPublish && user.channelId && !draftOnly;
-  if (canAutoPublish) {
+  if (canAutoPublish && hasTimeBudget()) {
     const maxImportance = processedItems.reduce((m, it) => Math.max(m, it.importance || 3), 3);
     const todayStats = await getTodayPublishedStats(userId);
     const decision = evaluateEditorialDecision({

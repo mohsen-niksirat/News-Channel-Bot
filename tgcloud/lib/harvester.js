@@ -503,7 +503,7 @@ export async function harvestRssFeed(feedUrl, sourceName = 'RSS', maxItems = 2) 
       },
     };
     if (typeof AbortSignal !== 'undefined' && typeof AbortSignal?.timeout === 'function') {
-      fetchOptions.signal = AbortSignal.timeout(7000);
+      fetchOptions.signal = AbortSignal.timeout(5000);
     }
 
     const res = await fetch(feedUrl, fetchOptions);

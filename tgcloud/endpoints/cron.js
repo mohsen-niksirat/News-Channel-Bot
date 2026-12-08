@@ -94,8 +94,15 @@ export default async function (input, ctx) {
       return { ok: true, results: [], message: 'No active candidate users with auto-publish or schedules' };
     }
 
-    // Run candidate users sequentially to preserve serverless bandwidth & avoid gateway timeouts
+    // Run candidate users sequentially with a strict overall wall-clock budget (20s) to avoid 30s gateway timeouts
+    const cronStartMs = Date.now();
+    const CRON_BUDGET_MS = 20000;
     for (const u of candidateUsers) {
+      const remainingCronMs = CRON_BUDGET_MS - (Date.now() - cronStartMs);
+      if (remainingCronMs < 4000) {
+        console.log(`cron: stopping loop before user ${u.tgId} (remainingCronMs=${remainingCronMs}ms < 4000ms)`);
+        break;
+      }
       console.log('cron: checking user', u.tgId, 'channel:', u.channelId, 'autoPublish:', u.autoPublish, 'scheduleWindows:', u.scheduleWindows);
 
       // Schedule window calculation (Asia/Tehran) with 20-min tolerance & quiet hours guard (01:00–07:00)
@@ -173,10 +180,11 @@ export default async function (input, ctx) {
         }
 
         // 2. Scan least-recently scanned sources in round-robin order
-        const scanMaxSources = draftOnly ? 6 : 8;
-        const scanMaxItems = 4;
-        console.log(`cron: calling runScanForUser for ${u.tgId} (insideWindow=${insideWindow}, isQuiet=${isQuiet}, draftOnly=${draftOnly}, flushedDrafts=${flushedDrafts}, morningDigestSent=${morningDigestSent}, maxSources=${scanMaxSources}, maxItems=${scanMaxItems})`);
-        await runScanForUser(u.tgId, null, { draftOnly, skipDraftFlush: true, maxSources: scanMaxSources, maxItems: scanMaxItems });
+        const scanMaxSources = input?.maxSources !== undefined ? parseInt(input.maxSources, 10) : 6;
+        const scanMaxItems = input?.maxItems !== undefined ? parseInt(input.maxItems, 10) : 3;
+        const scanTimeBudgetMs = Math.max(4000, Math.min(18000, CRON_BUDGET_MS - (Date.now() - cronStartMs) - 1500));
+        console.log(`cron: calling runScanForUser for ${u.tgId} (insideWindow=${insideWindow}, isQuiet=${isQuiet}, draftOnly=${draftOnly}, flushedDrafts=${flushedDrafts}, morningDigestSent=${morningDigestSent}, maxSources=${scanMaxSources}, maxItems=${scanMaxItems}, timeBudgetMs=${scanTimeBudgetMs})`);
+        await runScanForUser(u.tgId, null, { draftOnly, skipDraftFlush: true, maxSources: scanMaxSources, maxItems: scanMaxItems, timeBudgetMs: scanTimeBudgetMs });
         console.log('cron: finished runScanForUser for', u.tgId);
         results.push({
           tgId: u.tgId,
