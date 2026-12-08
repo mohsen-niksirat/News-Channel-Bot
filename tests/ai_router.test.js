@@ -227,3 +227,100 @@ test('getNextAvailableKey & generateNewsRewrite: never reactivates dead keys (40
   assert.equal(res.provider, 'gemini');
   assert.equal(res.text.includes('خبر موفق با جمینای'), true);
 });
+
+test('markKeyResult & generateNewsRewrite: 503 puts key in cooldown and immediately fails over by sortOrder', async () => {
+  resetMockDb();
+
+  await db.insert(users).values({
+    id: 20,
+    tgId: 500,
+    name: 'SortOrderTester',
+  }).run();
+
+  // #1 c_nvidia (sortOrder 1) -> will return 503
+  await db.insert(aiKeys).values({
+    id: 301,
+    userId: 500,
+    provider: 'c_nvidia',
+    apiKey: 'nvidia_key_503',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    status: 'active',
+    sortOrder: 1,
+  }).run();
+
+  // #2 c_tokenharbor (sortOrder 2) -> succeeds fast
+  await db.insert(aiKeys).values({
+    id: 302,
+    userId: 500,
+    provider: 'c_tokenharbor',
+    apiKey: 'tokenharbor_key_ok',
+    baseUrl: 'https://api.tokenharbor.io/v1',
+    status: 'active',
+    sortOrder: 2,
+  }).run();
+
+  // #3 gemini (sortOrder 3) -> even though preferredProvider is 'gemini', sortOrder 1 & 2 come first
+  await db.insert(aiKeys).values({
+    id: 303,
+    userId: 500,
+    provider: 'gemini',
+    apiKey: 'gemini_key_slow',
+    status: 'active',
+    sortOrder: 3,
+  }).run();
+
+  const callOrder = [];
+  setMockFetch(async (url, opts) => {
+    const authHeader = opts?.headers?.Authorization || '';
+    if (authHeader.includes('nvidia_key_503')) {
+      callOrder.push('c_nvidia');
+      return {
+        ok: false,
+        status: 503,
+        async text() { return 'This model is currently experiencing high demand'; },
+      };
+    }
+    if (authHeader.includes('tokenharbor_key_ok')) {
+      callOrder.push('c_tokenharbor');
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            choices: [{ message: { content: '{"title":"خبر سریع","summary":"متن خبر"}' } }],
+            usage: { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 },
+          };
+        },
+      };
+    }
+    callOrder.push('gemini');
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          choices: [{ message: { content: '{"title":"جمینای","summary":"متن"}' } }],
+          usage: { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 },
+        };
+      },
+    };
+  });
+
+  const beforeSec = Math.floor(Date.now() / 1000);
+  const res = await generateNewsRewrite({
+    systemPrompt: 'System',
+    userPrompt: 'News',
+    preferredProvider: 'gemini',
+    userId: 500,
+  });
+
+  setMockFetch(null);
+
+  assert.deepEqual(callOrder, ['c_nvidia', 'c_tokenharbor'], 'Must try sortOrder 1 first, skip after 503 without retrying it, and immediately fail over to sortOrder 2');
+  assert.equal(res.provider, 'c_tokenharbor');
+  assert.equal(res.text.includes('خبر سریع'), true);
+
+  const kNvidia = await db.select().from(aiKeys).where((r) => r.id === 301).get();
+  assert.equal(kNvidia.status, 'cooldown', '503 must put key into cooldown');
+  assert.equal(kNvidia.cooldownUntil >= beforeSec + 85, true, '503 cooldown must be ~90s');
+});

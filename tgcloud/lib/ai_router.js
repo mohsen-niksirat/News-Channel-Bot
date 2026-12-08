@@ -27,7 +27,7 @@ export const ROUTING_POLICIES = {
 /**
  * Retrieves the best available API key for a provider with policy support
  */
-export async function getNextAvailableKey(provider, userId, policy = 'fallback') {
+export async function getNextAvailableKey(provider, userId, policy = 'fallback', excludeIds = null) {
   if (!userId) return null;
   const now = Math.floor(Date.now() / 1000);
   const u = await getUser(userId);
@@ -72,7 +72,7 @@ export async function getNextAvailableKey(provider, userId, policy = 'fallback')
       .orderBy(asc(aiKeys.sortOrder), asc(aiKeys.id))
       .get();
 
-    if (recovered) {
+    if (recovered && !(excludeIds && excludeIds.has(recovered.id))) {
       await db.update(aiKeys).set({ status: 'active', failureCount: 0 }).where(eq(aiKeys.id, recovered.id)).run();
       keyRow = recovered;
     }
@@ -90,7 +90,7 @@ export async function getNextAvailableKey(provider, userId, policy = 'fallback')
       .orderBy(asc(aiKeys.lastUsedAt))
       .get();
 
-    if (fallbackKey) {
+    if (fallbackKey && !(excludeIds && excludeIds.has(fallbackKey.id))) {
       await db.update(aiKeys).set({ status: 'active', failureCount: 0, cooldownUntil: 0 }).where(eq(aiKeys.id, fallbackKey.id)).run();
       keyRow = fallbackKey;
     }
@@ -117,13 +117,13 @@ export async function markKeyResult(keyId, success, statusCode = 200) {
     return;
   }
 
-  // Handle Rate Limit (429) -> 60-second cooldown
-  if (statusCode === 429) {
+  // Handle Rate Limit (429) & Temporary Overload (502/503/504/529) -> 90-second cooldown
+  if (statusCode === 429 || statusCode === 502 || statusCode === 503 || statusCode === 504 || statusCode === 529) {
     await db
       .update(aiKeys)
       .set({
         status: 'cooldown',
-        cooldownUntil: now + 60,
+        cooldownUntil: now + 90,
         lastUsedAt: now,
         failureCount: sql`failure_count + 1`,
       })
@@ -282,27 +282,68 @@ export async function generateNewsRewrite({
   if (!userId) {
     throw new Error('شناسه کاربر جهت استفاده از کلیدهای اختصاصی مشخص نیست');
   }
+  const now = Math.floor(Date.now() / 1000);
   const u = await getUser(userId);
   const targetId = u ? u.id : userId;
   const userAllKeys = await db
-    .select({ provider: aiKeys.provider, status: aiKeys.status })
+    .select({
+      id: aiKeys.id,
+      provider: aiKeys.provider,
+      status: aiKeys.status,
+      sortOrder: aiKeys.sortOrder,
+      cooldownUntil: aiKeys.cooldownUntil,
+    })
     .from(aiKeys)
     .where(or(eq(aiKeys.userId, userId), eq(aiKeys.userId, targetId)))
     .all()
     .catch(() => []);
 
-  const customProvsWithKeys = [...new Set(
-    (userAllKeys || [])
-      .filter((k) => k.provider && k.provider.startsWith('c_') && k.status !== 'dead')
-      .map((k) => k.provider)
-  )];
+  // Rank providers by user's actual non-dead keys:
+  // 1) Providers with active / expired-cooldown keys first
+  // 2) Lowest sortOrder ASC (respecting user's /keys priority)
+  // 3) preferredProvider as tie-breaker when sortOrder is equal
+  const provStats = new Map();
+  for (const k of userAllKeys || []) {
+    if (!k.provider || k.status === 'dead') continue;
+    const isReady = k.status === 'active' || (k.status === 'cooldown' && (k.cooldownUntil || 0) <= now);
+    const orderVal = typeof k.sortOrder === 'number' ? k.sortOrder : 999999;
+    const cur = provStats.get(k.provider);
+    if (!cur) {
+      provStats.set(k.provider, {
+        provider: k.provider,
+        hasReady: isReady,
+        bestReadyOrder: isReady ? orderVal : Infinity,
+        bestAnyOrder: orderVal,
+      });
+    } else {
+      if (isReady) {
+        cur.hasReady = true;
+        if (orderVal < cur.bestReadyOrder) cur.bestReadyOrder = orderVal;
+      }
+      if (orderVal < cur.bestAnyOrder) cur.bestAnyOrder = orderVal;
+    }
+  }
 
+  const orderedUserProviders = [...provStats.values()]
+    .sort((a, b) => {
+      if (a.hasReady !== b.hasReady) return a.hasReady ? -1 : 1;
+      const orderA = a.hasReady ? a.bestReadyOrder : a.bestAnyOrder;
+      const orderB = b.hasReady ? b.bestReadyOrder : b.bestAnyOrder;
+      if (orderA !== orderB) return orderA - orderB;
+      if (a.provider === preferredProvider) return -1;
+      if (b.provider === preferredProvider) return 1;
+      return 0;
+    })
+    .map((p) => p.provider);
+
+  const fallbackProviders = [preferredProvider, 'gemini', 'groq', 'deepseek', 'openai', 'openrouter'];
   const providerChain = [
-    preferredProvider,
-    ...['gemini', 'groq', 'deepseek', 'openai', 'openrouter', ...customProvsWithKeys].filter((p, idx, arr) => p !== preferredProvider && arr.indexOf(p) === idx),
-  ];
+    ...orderedUserProviders,
+    ...fallbackProviders.filter((p) => p && !orderedUserProviders.includes(p)),
+  ].filter((p, idx, arr) => p && arr.indexOf(p) === idx);
 
   let lastError = null;
+  const triedKeyIds = new Set();
 
   for (const provider of providerChain) {
     if (deadlineMs && Date.now() >= deadlineMs) break;
@@ -316,8 +357,9 @@ export async function generateNewsRewrite({
     const maxAttempts = deadlineMs ? 2 : 3;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (deadlineMs && Date.now() >= deadlineMs) break;
-      const keyRow = await getNextAvailableKey(provider, userId, routingPolicy);
-      if (!keyRow) break; // No keys available for this provider, try next in chain
+      const keyRow = await getNextAvailableKey(provider, userId, routingPolicy, triedKeyIds);
+      if (!keyRow || triedKeyIds.has(keyRow.id)) break; // No untried keys available for this provider, try next in chain
+      triedKeyIds.add(keyRow.id);
 
       let model = preferredModel;
       if (customProv) {
