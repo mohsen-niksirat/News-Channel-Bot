@@ -115,21 +115,25 @@ test('digest.js: buildDailyDigestBulletin builds formatted morning digest «🗞
   assert.strictEqual(digestNoSource.html.includes('https://zoomit.ir/space'), false);
 });
 
-test('digest.js: shouldPublishDailyDigestNow allows 07:00-12:00 Tehran window and respects scheduleWindows', () => {
-  // Case 1: No scheduleWindows -> true during 07:00 to 12:00 Tehran time, false before 07:00 and after 12:00
+test('digest.js: shouldPublishDailyDigestNow allows 07:00-22:00 Tehran window and respects scheduleWindows', () => {
+  // Case 1: No scheduleWindows -> true during 07:00 to 22:00 Tehran time, false before 07:00 and after 22:00
   const userNoSchedule = { scheduleWindows: null };
   const beforeSeven = new Date('2026-06-15T03:29:00Z'); // 06:59 Tehran -> false
   const exactSeven = new Date('2026-06-15T03:30:00Z');  // 07:00 Tehran -> true
   const morningDate = new Date('2026-06-15T05:30:00Z'); // 09:00 Tehran -> true
   const noonDate = new Date('2026-06-15T08:30:00Z');    // 12:00 Tehran -> true
-  const afterNoon = new Date('2026-06-15T08:31:00Z');   // 12:01 Tehran -> false
+  const afternoonDate = new Date('2026-06-15T12:30:00Z'); // 16:00 Tehran -> true
+  const tenPmDate = new Date('2026-06-15T18:30:00Z');   // 22:00 Tehran -> true
+  const afterTenPm = new Date('2026-06-15T18:31:00Z');  // 22:01 Tehran -> false
   const midnightDate = new Date('2026-06-15T21:00:00Z'); // 00:30 Tehran -> false
 
   assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, beforeSeven), false);
   assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, exactSeven), true);
   assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, morningDate), true);
   assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, noonDate), true);
-  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, afterNoon), false);
+  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, afternoonDate), true);
+  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, tenPmDate), true);
+  assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, afterTenPm), false);
   assert.strictEqual(shouldPublishDailyDigestNow(userNoSchedule, midnightDate), false);
 
   // Case 2: User with multiple scheduleWindows (e.g. 09:00 and 18:00)

@@ -167,7 +167,7 @@ export function buildDailyDigestBulletin({ user, posts = [], date = new Date(), 
 /**
  * Checks whether the daily morning digest should publish for this user:
  * - If user has scheduleWindows: publishes at the FIRST window of the day (±20 min tolerance).
- * - If user does not have scheduleWindows: publishes from 07:00 to 12:00 Asia/Tehran (420 to 720 min),
+ * - If user does not have scheduleWindows: publishes from 07:00 to 22:00 Asia/Tehran (420 to 1320 min),
  *   starting right at 07:00. Once-per-day is strictly enforced by hasDailyDigestPublishedToday.
  *
  * @param {object} user
@@ -184,8 +184,8 @@ export function shouldPublishDailyDigestNow(user, now = new Date()) {
     return isInsideScheduleWindow([firstWindow], now, 20);
   }
 
-  // Morning digest window: 07:00 to 12:00 Tehran time (420 to 720 totalMinutes)
-  return totalMinutes >= 420 && totalMinutes <= 720;
+  // Morning digest window: 07:00 to 22:00 Tehran time (420 to 1320 totalMinutes)
+  return totalMinutes >= 420 && totalMinutes <= 1320;
 }
 
 /**
