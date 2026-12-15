@@ -1,4 +1,4 @@
-const DEFAULT_CRON_URL = 'https://app9260009899.tgcloud.ai/cron';
+const DEFAULT_CRON_URL = 'https://app9260009899.tgcloud.ai/api/cron';
 
 export default {
   /**
