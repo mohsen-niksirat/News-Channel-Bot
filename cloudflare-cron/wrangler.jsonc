@@ -10,6 +10,6 @@
     ]
   },
   "vars": {
-    "TGCLOUD_CRON_URL": "https://app9260009899.tgcloud.ai/cron"
+    "TGCLOUD_CRON_URL": "https://app9260009899.tgcloud.ai/api/cron"
   }
 }
