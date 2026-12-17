@@ -17,9 +17,12 @@
   "15": "categories.test.js",
   "16": "sdk.js",
   "17": "schedule.test.js",
-  "18": "health_check.js",
+  "18": "dedup.js",
   "19": "make_avatar.py",
   "20": "pricing.js",
   "21": "schema.js",
-  "22": "jina_sample.md"
+  "22": "jina_sample.md",
+  "23": "health_check.js",
+  "24": "editorial.js",
+  "25": "index.js"
 }

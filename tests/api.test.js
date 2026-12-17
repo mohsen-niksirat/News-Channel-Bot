@@ -10,6 +10,7 @@ import apiHandler, {
 } from '../tgcloud/endpoints/api.js';
 import addSourcesHandler from '../tgcloud/endpoints/add_sources.js';
 import { ADMIN_ID } from '../tgcloud/lib/db.js';
+import { buildMiniAppUrl } from '../tgcloud/lib/keyboards.js';
 import { hashString } from '../tgcloud/lib/harvester.js';
 
 const TEST_BOT_TOKEN = '123456789:ABCdefGHIjklMNOpqrsTUVwxyz_TEST_TOKEN';
@@ -59,9 +60,46 @@ test('api.js: validateApiAuth handles cryptographic HMAC initData, HMAC tokens, 
 
   // 7. Read-only fallback for Mini App dashboard load
   const readOnlyAuth = validateApiAuth({ action: 'overview', userId: uid }, {});
-  assert.strictEqual(readOnlyAuth.authenticated, true);
-  assert.strictEqual(readOnlyAuth.userId, uid);
-  assert.strictEqual(readOnlyAuth.source, 'readonly_uid');
+  assert.strictEqual(readOnlyAuth.authenticated, false); // bare uid is no longer trusted
+});
+
+function signInit(userId) {
+  const userJson = JSON.stringify({ id: userId, first_name: 'U' });
+  const dcs = `auth_date=1700000000\nquery_id=Q\nuser=${userJson}`;
+  const sk = createHmac('sha256', 'WebAppData').update(TEST_BOT_TOKEN).digest();
+  const h = createHmac('sha256', sk).update(dcs).digest('hex');
+  return `auth_date=1700000000&query_id=Q&user=${encodeURIComponent(userJson)}&hash=${h}`;
+}
+
+test('identity: initData of user B never yields user A, mismatching uid/token rejected', () => {
+  setBotTokenForTests(TEST_BOT_TOKEN);
+  const a = ADMIN_ID;
+  const b = 777000111;
+  const ok = validateApiAuth({ initData: signInit(b) }, {});
+  assert.strictEqual(ok.userId, b);
+  const withAdminUid = validateApiAuth({ initData: signInit(b), userId: a }, {});
+  assert.strictEqual(withAdminUid.authenticated, false);
+  const withAdminToken = validateApiAuth({ initData: signInit(b), token: computeSignedToken(a, TEST_BOT_TOKEN) }, {});
+  assert.strictEqual(withAdminToken.authenticated, false);
+});
+
+test('identity: user B (never started) gets empty data, not admin data', async () => {
+  setBotTokenForTests(TEST_BOT_TOKEN);
+  resetMockDb();
+  await db.insert(users).values({ tgId: ADMIN_ID, name: 'Admin', channelId: '@admin_chan' });
+  const res = await apiHandler({ action: 'get_data', initData: signInit(777000111) }, {});
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.user.tgId, 777000111);
+  assert.strictEqual(res.user.channelId, '');
+  assert.deepStrictEqual(res.keys, []);
+  assert.deepStrictEqual(res.sources, []);
+});
+
+test('keyboards: buildMiniAppUrl() without id embeds no uid/token', () => {
+  const bare = buildMiniAppUrl();
+  assert.ok(!bare.includes('uid=') && !bare.includes('token='));
+  assert.ok(!buildMiniAppUrl(0).includes('uid='));
+  assert.ok(buildMiniAppUrl(777000111, TEST_BOT_TOKEN).includes('uid=777000111'));
 });
 
 test('api.js: endpoint overview, drafts, and keys/sources return structured data', async () => {

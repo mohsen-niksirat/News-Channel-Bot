@@ -11,9 +11,11 @@ import { parseScheduleWindows, formatScheduleWindowsPersian } from 'lib/schedule
 import { normalizeButtonUrl } from 'lib/rich_post';
 
 export function buildMiniAppUrl(tgId, botToken = null) {
-  const uid = tgId || ADMIN_ID;
+  const base = 'https://app9260009899.tgcloud.ai/';
+  const uid = parseInt(tgId, 10);
+  if (!(uid > 0)) return base; // never embed any identity (esp. admin) without a real user
   const token = computeSignedToken(uid, botToken);
-  return `https://app9260009899.tgcloud.ai/?uid=${uid}&token=${token}`;
+  return `${base}?uid=${uid}&token=${token}`;
 }
 
 export function mainMenuKeyboard(user) {
@@ -52,7 +54,7 @@ export function mainMenuKeyboard(user) {
   };
 }
 
-export function mainReplyKeyboard(userId = ADMIN_ID) {
+export function mainReplyKeyboard(userId = null) {
   const miniAppUrl = buildMiniAppUrl(userId);
   const rows = [
     [

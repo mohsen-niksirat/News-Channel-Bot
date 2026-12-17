@@ -244,7 +244,13 @@ export function validateApiAuth(input, ctx) {
   const botToken = getBotToken(ctx);
 
   // 1. Telegram runtime verified initData
+  const claimedIds = [input?.userId, input?.uid, String(input?.token || ctx?.headers?.['x-news-token'] || '').split(':')[0]]
+    .map((v) => parseInt(v, 10))
+    .filter((v) => v > 0);
+  const mismatch = { authenticated: false, userId: null, error: 'عدم تطابق هویت: initData با کاربر درخواستی یکسان نیست.' };
+
   if (ctx?.initData?.user?.id) {
+    if (claimedIds.some((c) => c !== ctx.initData.user.id)) return mismatch;
     return { authenticated: true, userId: ctx.initData.user.id, source: 'ctx_init_data' };
   }
 
@@ -258,6 +264,7 @@ export function validateApiAuth(input, ctx) {
     if (botToken) {
       const verified = verifyTelegramInitData(rawInitData, botToken);
       if (verified.ok && verified.user?.id) {
+        if (claimedIds.some((c) => c !== verified.user.id)) return mismatch;
         return { authenticated: true, userId: verified.user.id, source: 'raw_init_data' };
       }
     }
@@ -284,12 +291,7 @@ export function validateApiAuth(input, ctx) {
     return { authenticated: true, userId: parseInt(input.userId, 10), source: 'test_env' };
   }
 
-  // 5. Read-only actions fallback for deep-linked Mini App with valid Telegram ID
-  const isReadOnly = action === 'get_data' || action === 'overview' || action === 'get_overview' || action === 'drafts' || action === 'keys/sources';
-  const candidateId = parseInt(input?.userId || input?.uid || 0, 10);
-  if (isReadOnly && candidateId > 10000) {
-    return { authenticated: true, userId: candidateId, source: 'readonly_uid' };
-  }
+  // NOTE: no unauthenticated uid-only fallback (it allowed reading any user's data).
 
   return {
     authenticated: false,

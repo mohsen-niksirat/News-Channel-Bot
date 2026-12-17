@@ -1,17 +1,17 @@
-# Graph Report - NewsStudio_Bot  (2026-11-12)
+# Graph Report - NewsStudio_Bot  (2026-12-18)
 
 ## Corpus Check
-- 46 files · ~47,999 words
+- 51 files · ~59,994 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 4 file(s) not represented in the graph (top: (none) 2, .xml 1, .jsonc 1)
+- Unclassified: 5 file(s) not represented in the graph (top: (none) 2, .jsonc 2, .xml 1)
 
 ## Summary
-- 336 nodes · 492 edges · 23 communities (20 shown, 3 thin omitted)
+- 370 nodes · 555 edges · 26 communities (22 shown, 4 thin omitted)
 - Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 2 edges (avg confidence: 0.95)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `02645d73`
+- Built from commit: `81389b94`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -33,21 +33,24 @@
 - categories.test.js
 - sdk.js
 - schedule.test.js
-- health_check.js
+- dedup.js
 - pricing.js
 - schema.js
+- health_check.js
+- editorial.js
+- index.js
 
 ## God Nodes (most connected - your core abstractions)
-1. `getUser()` - 13 edges
+1. `getUser()` - 15 edges
 2. `LruTtlCache` - 9 edges
-3. `[1.2.0] — 2026-11-01` - 9 edges
-4. `parseTelegramWebHtml()` - 7 edges
-5. `runNightlyKeyHealthCheck()` - 7 edges
-6. `sendRichPostSafe()` - 7 edges
-7. `steps` - 6 edges
-8. `steps` - 6 edges
-9. `steps` - 6 edges
-10. `generateNewsRewrite()` - 6 edges
+3. `runNightlyKeyHealthCheck()` - 9 edges
+4. `[1.2.0] — 2026-11-01` - 9 edges
+5. `harvestRssFeed()` - 8 edges
+6. `parseTelegramWebHtml()` - 8 edges
+7. `runHealthCheckForUser()` - 8 edges
+8. `parseJinaTelegramMarkdown()` - 7 edges
+9. `sendRichPostSafe()` - 7 edges
+10. `sendDailyDigestForUser()` - 6 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `💰 Phase 5 — Token Pricing Transparency, Nightly Key Health & Full Data Wipe` --references--> `runNightlyKeyHealthCheck()`  [INFERRED]
@@ -58,15 +61,15 @@
 ## Import Cycles
 - None detected.
 
-## Communities (23 total, 3 thin omitted)
+## Communities (26 total, 4 thin omitted)
 
 ### Community 0 - "ref_lib"
-Cohesion: 0.11
-Nodes (8): NEW_SOURCES, ADMIN_ID, buildDailyDigestBulletin(), getTehranDateString(), getTopDigestPostsForUser(), hasDailyDigestPublishedToday(), sendDailyDigestForUser(), shouldPublishDailyDigestNow()
+Cohesion: 0.10
+Nodes (10): NEW_SOURCES, ADMIN_ID, buildDailyDigestBulletin(), getTehranDateString(), getTopDigestPostsForUser(), hasDailyDigestPublishedToday(), sendDailyDigestForUser(), shouldPublishDailyDigestNow() (+2 more)
 
 ### Community 1 - "db.js"
-Cohesion: 0.08
-Nodes (18): addSource(), DEFAULT_GLOBAL_SOURCES, DEFAULT_SOURCE_CATEGORIES, deleteSource(), getAiKeys(), getCustomProviders(), getDraftPosts(), getSourceById() (+10 more)
+Cohesion: 0.07
+Nodes (20): addSource(), DEFAULT_GLOBAL_SOURCES, DEFAULT_SOURCE_CATEGORIES, deleteSource(), getAiKeys(), getCustomProviders(), getDraftPosts(), getRecentPosts() (+12 more)
 
 ### Community 2 - "ai_router.js"
 Cohesion: 0.11
@@ -93,7 +96,7 @@ Cohesion: 0.12
 Nodes (15): 📋 Bot Commands (`BOTCOMMANDS.txt`), 🇬🇧 English Documentation, ✨ Key Features, 📄 License, Modern Serverless AI Newsroom & Auto-Publishing Engine for Telegram Channels, 🗞️ NewsStudio 2026 (استودیو خبر), 🇮🇷 راهنمای فارسی, 🚀 راهنمای نصب و راه‌اندازی سریع (+7 more)
 
 ### Community 9 - "rich_post.js"
-Cohesion: 0.30
+Cohesion: 0.31
 Nodes (13): buildBulletinPost(), buildEditorialPost(), buildPostButtons(), escHtml(), normalizeButtonUrl(), normalizeSafeImageUrl(), normalizeSafeVideoUrl(), parseSafeMediaUrls() (+5 more)
 
 ### Community 10 - "package.json"
@@ -109,28 +112,28 @@ Cohesion: 0.19
 Nodes (3): cachedFetchText(), globalJinaCache, LruTtlCache
 
 ### Community 13 - "harvester.js"
-Cohesion: 0.47
-Nodes (11): cleanMediaUrl(), cleanText(), extractArticleMedia(), extractArticleOgImage(), harvestRssFeed(), harvestTelegramChannel(), hashString(), isValidNewsImageUrl() (+3 more)
+Cohesion: 0.43
+Nodes (13): cleanMediaUrl(), cleanText(), extractArticleMedia(), extractArticleOgImage(), extractExternalLinksFromHtml(), harvestRssFeed(), harvestTelegramChannel(), hashString() (+5 more)
 
 ### Community 14 - "auth.js"
-Cohesion: 0.40
+Cohesion: 0.35
 Nodes (9): computeSignedToken(), getBotToken(), hmacSha256Bytes(), hmacSha256Hex(), rotr(), sha256Bytes(), timingSafeEqualHex(), validateApiAuth() (+1 more)
 
 ### Community 15 - "categories.test.js"
-Cohesion: 0.33
-Nodes (6): CATEGORY_LABELS, parseSourceCategories(), toggleCategoryInList(), VALID_CATEGORIES, parseAiNewsJson(), TONE_PROFILES
+Cohesion: 0.31
+Nodes (7): CATEGORY_LABELS, parseSourceCategories(), toggleCategoryInList(), VALID_CATEGORIES, parseAiNewsJson(), TONE_PROFILES, validateAiResourceUrl()
 
 ### Community 16 - "sdk.js"
 Cohesion: 0.25
 Nodes (4): api, db, sentMessages, store
 
 ### Community 17 - "schedule.test.js"
-Cohesion: 0.64
-Nodes (6): formatScheduleWindowsPersian(), getTehranTime(), isInsideScheduleWindow(), isQuietNightHours(), isValidTimeFormat(), parseScheduleWindows()
+Cohesion: 0.56
+Nodes (7): formatScheduleWindowsPersian(), getTehranOvernightWindowSec(), getTehranTime(), isInsideScheduleWindow(), isQuietNightHours(), isValidTimeFormat(), parseScheduleWindows()
 
-### Community 18 - "health_check.js"
-Cohesion: 0.61
-Nodes (7): maskKey(), runHealthCheckForUser(), runNightlyKeyHealthCheck(), testCustomKey(), testDeepSeekKey(), testGeminiKey(), testGroqKey()
+### Community 18 - "dedup.js"
+Cohesion: 0.29
+Nodes (9): AD_SPAM_PATTERNS, canonicalizeUrl(), computeTextSimilarity(), extractTrigramSet(), extractWordSet(), isDuplicateOfRecentPosts(), jaccard(), normalizeText() (+1 more)
 
 ### Community 20 - "pricing.js"
 Cohesion: 0.38
@@ -140,18 +143,26 @@ Nodes (6): calculateTokenCost(), calculateUsageBreakdown(), formatCostUsd(), PRI
 Cohesion: 0.29
 Nodes (6): aiKeys, customProviders, posts, sources, tokenUsage, users
 
+### Community 23 - "health_check.js"
+Cohesion: 0.51
+Nodes (9): escHtml(), maskKey(), runHealthCheckForUser(), runNightlyKeyHealthCheck(), testCustomKey(), testDeepSeekKey(), testGeminiKey(), testGroqKey() (+1 more)
+
+### Community 24 - "editorial.js"
+Cohesion: 0.53
+Nodes (5): evaluateEditorialDecision(), getMediaRichnessBonus(), getSourceCountToday(), isPrimaryTechSource(), PRIMARY_TECH_SOURCES
+
 ## Knowledge Gaps
-- **3 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **4 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `runNightlyKeyHealthCheck()` connect `health_check.js` to `ai_router.js`?**
-  _High betweenness centrality (0.022) - this node is a cross-community bridge._
+  _High betweenness centrality (0.019) - this node is a cross-community bridge._
 - **Should `ref_lib` be split into smaller, more focused modules?**
-  _Cohesion score 0.11153846153846154 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.1014799154334038 - nodes in this community are weakly interconnected._
 - **Should `db.js` be split into smaller, more focused modules?**
-  _Cohesion score 0.07777777777777778 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.0728744939271255 - nodes in this community are weakly interconnected._
 - **Should `ai_router.js` be split into smaller, more focused modules?**
   _Cohesion score 0.11428571428571428 - nodes in this community are weakly interconnected._
 - **Should `keyboards.js` be split into smaller, more focused modules?**

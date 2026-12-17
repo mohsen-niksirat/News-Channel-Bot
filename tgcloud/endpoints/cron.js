@@ -1,4 +1,4 @@
-import { api, db } from 'sdk';
+﻿import { api, db } from 'sdk';
 import { eq } from 'sdk/db';
 import { users } from 'schema';
 import { runScanForUser } from 'lib/scanner';
@@ -7,10 +7,21 @@ import { shouldPublishDailyDigestNow, sendDailyDigestForUser, hasDailyDigestPubl
 import { runNightlyKeyHealthCheck } from 'lib/health_check';
 import { getDraftPosts, markPostPublished, getTodayPublishedStats, getUserSources, addSource, updateUser, DEFAULT_GLOBAL_SOURCES } from 'lib/db';
 import { evaluateEditorialDecision } from 'lib/editorial';
+import { buildMiniAppUrl } from 'lib/keyboards';
 import { sendRichPostSafe, preparePostForPublishing } from 'lib/rich_post';
 
 export default async function (input, ctx) {
   console.log('cron: started with input', JSON.stringify(input));
+  if (input?.mode === 'reset_menu_button') {
+    const res = await api.setChatMenuButton({
+      menu_button: {
+        type: 'web_app',
+        text: 'استودیو خبر 📰',
+        web_app: { url: buildMiniAppUrl() },
+      },
+    });
+    return { ok: true, mode: 'reset_menu_button', result: res ? 'done' : 'no-response' };
+  }
   if (input?.mode === 'seed_ai_sources') {
     const targetUserId = input?.userId ? parseInt(input.userId, 10) : 65807806;
     const existing = await getUserSources(targetUserId);

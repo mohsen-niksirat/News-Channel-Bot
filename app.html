@@ -446,7 +446,8 @@
           }
         } catch (e) {}
       }
-      // 4. From window.location.search (?uid=...)
+      // 4. URL/cached uid: browser testing only (never when Telegram initData exists)
+      if (window.Telegram?.WebApp?.initData) return 0;
       try {
         const p = new URLSearchParams(window.location.search);
         const uidParam = p.get('uid');
@@ -464,18 +465,18 @@
         }
       } catch (e) {}
 
-      // 6. Creator/Admin fallback so the dashboard never renders blank/zero for Mohsen
-      return 65807806;
+      return 0;
     }
 
     let currentUserId = resolveUserId();
     let currentToken = '';
     try {
+      const inTg = !!window.Telegram?.WebApp?.initData; if (inTg) { localStorage.removeItem('newsstudio_token'); localStorage.removeItem('newsstudio_cached_data'); }
       const p = new URLSearchParams(window.location.search);
-      currentToken = p.get('token') || '';
+      currentToken = inTg ? '' : (p.get('token') || '');
       if (currentToken) {
         localStorage.setItem('newsstudio_token', currentToken);
-      } else {
+      } else if (!inTg) {
         currentToken = localStorage.getItem('newsstudio_token') || '';
       }
     } catch (e) {}
@@ -619,8 +620,8 @@
           try { localStorage.setItem('newsstudio_uid', currentUserId); } catch (e) {}
         }
 
-        const uName = data.user.firstName || data.user.name || 'Mohsen';
-        const uUser = data.user.username ? `@${data.user.username}` : '@Mohsenniksirat';
+        const uName = data.user.firstName || data.user.name || '';
+        const uUser = data.user.username ? `@${data.user.username}` : '';
         const headerSub = document.getElementById('userHeaderSubtitle');
         if (headerSub) headerSub.innerText = `${uName} (${uUser})`;
 
@@ -716,50 +717,7 @@
       document.getElementById('admTokensCount').innerText = `${tAll} توکن`;
     }
 
-    // Fallback baseline for Mohsen Niksirat (Admin)
-    const MOHSEN_BASELINE = {
-      ok: true,
-      user: {
-        tgId: 65807806,
-        firstName: 'Mohsen',
-        username: 'Mohsenniksirat',
-        channelId: '@theNews_Persian',
-        autoPublish: true,
-        publishMode: 'individual',
-        routingPolicy: 'fallback',
-        preferredProvider: 'c_1793239312288',
-        footerText: '📢 کانال خبر : @theNews_Persian\n📢 کانال مرجع: @MyLeitner',
-      },
-      keys: [
-        { id: 12, provider: 'c_1793239312288', label: 'xpiki2 (کاستوم)', maskedKey: 'sk-rp3...xIG8', status: 'active', sortOrder: 10, totalTokens: 0 },
-        { id: 1, provider: 'gemini', label: 'GEMINI (اختصاصی)', maskedKey: 'AQ.Ab8...Qouw', status: 'active', sortOrder: 13, totalTokens: 11953 },
-        { id: 4, provider: 'gemini', label: 'GEMINI (اختصاصی)', maskedKey: 'AQ.Ab8...YadQ', status: 'active', sortOrder: 16, totalTokens: 10811 },
-        { id: 5, provider: 'gemini', label: 'GEMINI (اختصاصی)', maskedKey: 'AQ.Ab8...NN_A', status: 'active', sortOrder: 18, totalTokens: 0 }
-      ],
-      sources: [
-        { id: 2, name: 'Zoomit', type: 'rss', urlOrHandle: 'https://zoomit.ir/feed/', category: 'tech', enabled: true },
-        { id: 3, name: 'کانال دیجیاتو', type: 'telegram', urlOrHandle: '@digiato', category: 'tech', enabled: true },
-        { id: 4, name: 'TechCrunch', type: 'rss', urlOrHandle: 'https://techcrunch.com/feed/', category: 'tech', enabled: true },
-        { id: 5, name: 'The Verge', type: 'rss', urlOrHandle: 'https://www.theverge.com/rss/index.xml', category: 'tech', enabled: true },
-        { id: 6, name: 'BBC Tech', type: 'rss', urlOrHandle: 'https://feeds.bbci.co.uk/news/technology/rss.xml', category: 'tech', enabled: true },
-        { id: 7, name: 'BBC Persian', type: 'rss', urlOrHandle: 'https://feeds.bbci.co.uk/persian/rss.xml', category: 'world', enabled: true },
-        { id: 8, name: '@mamlekate', type: 'telegram', urlOrHandle: '@mamlekate', category: 'custom', enabled: true },
-        { id: 9, name: '@HutNewsPlus', type: 'telegram', urlOrHandle: '@HutNewsPlus', category: 'custom', enabled: true },
-        { id: 10, name: '@Sermoviechannel', type: 'telegram', urlOrHandle: '@Sermoviechannel', category: 'custom', enabled: true },
-        { id: 11, name: '@economy_irani', type: 'telegram', urlOrHandle: '@economy_irani', category: 'custom', enabled: true },
-        { id: 12, name: '@bbcpersian', type: 'telegram', urlOrHandle: '@bbcpersian', category: 'custom', enabled: true },
-        { id: 13, name: '@america', type: 'telegram', urlOrHandle: '@america', category: 'custom', enabled: true },
-        { id: 18, name: '@rss_ai_ir', type: 'telegram', urlOrHandle: '@rss_ai_ir', category: 'custom', enabled: true }
-      ],
-      customProviders: [
-        { id: 2, name: 'xkiro', slug: 'c_1793232502790', baseUrl: 'https://api.xkiro.com/v1', defaultModel: 'qwen/qwen3.8-max:free' },
-        { id: 4, name: 'xpiki2', slug: 'c_1793239312288', baseUrl: 'https://api.xpiki.com/v1', defaultModel: 'claude-sonnet-5' },
-        { id: 6, name: 'moonmath', slug: 'c_1793324127321', baseUrl: 'https://zro.moonmath.ai/v1', defaultModel: 'deepseek-v4.1-flash' }
-      ],
-      tokenStats: { today: { total: 4420, prompt: 2791, completion: 1629 }, week: 22764, allTime: 22764, byProvider: { GEMINI: 22764 } },
-      drafts: []
-    };
-
+    
     // Load Live Data from Telegram Cloud
     async function fetchLiveServerData() {
       const safetyTimer = setTimeout(() => {
@@ -769,7 +727,7 @@
       // Tier 1: Instant cache hydration (renders in 0 milliseconds!)
       let hasHydrated = false;
       try {
-        const cached = localStorage.getItem('newsstudio_cached_data');
+        const cached = (window.Telegram?.WebApp?.initData ? null : localStorage.getItem('newsstudio_cached_data'));
         if (cached) {
           const parsed = JSON.parse(cached);
           if (parsed && (parsed.user || parsed.keys)) {
@@ -781,7 +739,7 @@
 
       // Fallback: If not cached yet, apply baseline immediately so UI never hangs
       if (!hasHydrated) {
-        applyServerData(MOHSEN_BASELINE);
+        applyServerData({ user: { tgId: currentUserId, channelId: '', autoPublish: false, routingPolicy: 'fallback' }, keys: [], sources: [], customProviders: [], drafts: [], tokenStats: { today: { total: 0 }, allTime: 0 } });
         hasHydrated = true;
       }
 
@@ -793,7 +751,7 @@
         const data = result?.result || result;
         if (data && (data.ok || data.user)) {
           // If server returned an unconfigured empty user for Mohsen, protect baseline
-          if (currentUserId === 65807806 && (!data.user?.channelId || !data.keys || data.keys.length === 0)) {
+          if (false) {
             console.warn('Server returned empty user for Mohsen, retaining baseline');
           } else {
             applyServerData(data);
@@ -866,27 +824,10 @@
         }
       } catch (e) {}
 
-      // 2. Call Serverless RPC
-      if (window.Telegram?.WebApp?.Serverless?.call) {
-        try {
-          window.Telegram.WebApp.Serverless.call('api', { action: 'trigger_scan', userId: currentUserId }, function (err, res) {
-            if (!err) {
-              showToast('پایش منابع آغاز شد؛ پیام در چت ارسال می‌شود 🚀', '✅');
-            }
-          });
-          return;
-        } catch (e) {}
-      }
-
-      // 3. Fallback POST /api/api
+      // 2. Call Serverless RPC / HTTP via callServerless
       try {
-        const headers = { 'Content-Type': 'application/json' };
-        if (tg?.initData) headers['Authorization'] = 'TMA ' + window.btoa(tg.initData);
-        await fetch('/api/api', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ action: 'trigger_scan', userId: currentUserId }),
-        });
+        const res = await callServerless('trigger_scan');
+        if (res && res.ok) showToast('پایش منابع آغاز شد؛ پیام در چت ارسال می‌شود 🚀', '✅');
       } catch (e) {}
     }
 
@@ -921,43 +862,15 @@
         }
       } catch (e) {}
 
-      // 2. Call Serverless RPC
-      if (window.Telegram?.WebApp?.Serverless?.call) {
-        try {
-          window.Telegram.WebApp.Serverless.call('api', { action: 'test_keys', userId: currentUserId }, function (err, result) {
-            resetBtn();
-            if (!err && result && result.ok && result.report) {
-              showToast(`تست تکمیل شد: ${result.report.activeKeys} از ${result.report.totalKeys} کلید فعال`, '✅');
-              openHealthModal(result.report);
-              fetchLiveServerData();
-            } else {
-              showToast(err?.message || 'خطا در انجام تست سلامت کلیدها', '❌');
-            }
-          });
-          return;
-        } catch (e) {
-          console.warn('Serverless call failed:', e);
-        }
-      }
-
-      // 3. Fallback POST /api/api
+      // 2. Call Serverless RPC / HTTP via callServerless
       try {
-        const headers = { 'Content-Type': 'application/json' };
-        if (tg?.initData) headers['Authorization'] = 'TMA ' + window.btoa(tg.initData);
-        const res = await fetch('/api/api', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ action: 'test_keys', userId: currentUserId }),
-        });
-        if (res.ok) {
-          const result = await res.json();
-          resetBtn();
-          if (result && result.ok && result.report) {
-            showToast(`تست تکمیل شد: ${result.report.activeKeys} از ${result.report.totalKeys} کلید فعال`, '✅');
-            openHealthModal(result.report);
-            fetchLiveServerData();
-            return;
-          }
+        const result = await callServerless('test_keys');
+        resetBtn();
+        if (result && result.ok && result.report) {
+          showToast(`تست تکمیل شد: ${result.report.activeKeys} از ${result.report.totalKeys} کلید فعال`, '✅');
+          openHealthModal(result.report);
+          fetchLiveServerData();
+          return;
         }
       } catch (e) {}
 
