@@ -339,7 +339,8 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
 }
 (importance یک عدد صحیح بین ۱ تا ۵ است؛ عدد ۵ فقط و فقط برای خبرهای فوری و بزرگ فناوری/هوش مصنوعی مانند معرفی مدل‌های مرزی جدید AI، خرید/ادغام‌های کلان، یا آسیب‌پذیری‌های بحرانی Zero-Day است و اخبار عادی باید ۳ یا ۴ باشند. viralScore یک عدد صحیح بین ۱ تا ۱۰ است که میزان جذابیت، تازگی و پتانسیل فوروارد شدن را نشان می‌دهد. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ، اسپم، معرفی فیلترشکن، فروشگاه، فروش اشتراک/اکانت یا کد تخفیف است isAd را true قرار بده. اگر متن بی‌ربط به اخبار فناوری مانند دانستنی‌های علمی تکراری/کتاب‌درسی، سیاست آمریکا/کنترل اسلحه/لایحه کنگره، قیمت طلا، مطالب زرد یا تیزر مبهم بدون لینک و جزئیات فنی است isOffTopic را true قرار بده. مهم: خلاصه و نکات باید فشرده و گیرا باشند تا بدون بریدگی در کپشن تصویری ۱۰۲۴ کاراکتری تلگرام قرار گیرند)`;
 
-            const remainingMs = Math.min(10000, Math.max(3000, timeBudgetMs - (Date.now() - scanStartMs) - 2000));
+            const reserveMs = timeBudgetMs <= 5000 ? 300 : 2000;
+            const remainingMs = Math.min(10000, Math.max(1000, timeBudgetMs - (Date.now() - scanStartMs) - reserveMs));
             const aiRes = await withTimeout(
               generateNewsRewrite({
                 systemPrompt: baseSystemPrompt,
@@ -349,7 +350,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
                 userId: userId,
                 routingPolicy: user.routingPolicy || 'fallback',
                 maxTokens: chatId ? 1200 : 750,
-                deadlineMs: scanStartMs + timeBudgetMs - 2000,
+                deadlineMs: scanStartMs + timeBudgetMs - reserveMs,
               }),
               remainingMs,
               null
@@ -592,7 +593,8 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
 }
 (فقط اگر در لینک‌های موجود در متن خبر لینک رسمی پروژه/ابزار/گیت‌هاب/مدل/مقاله وجود دارد آن را در resourceUrl و برچسب کوتاه فارسی را در resourceLabel قرار بده؛ هرگز لینک اختراع نکن و لینک t.me نگذار. اگر resourceUrl خالی است عبارت «از لینک زیر» ننویس. importance یک عدد صحیح بین ۱ تا ۵ است؛ عدد ۵ فقط برای خبرهای فوری و بزرگ فناوری/AI مانند مدل‌های مرزی جدید، خریدهای کلان یا آسیب‌پذیری‌های Zero-Day است و اخبار عادی ۳ یا ۴ هستند. viralScore یک عدد صحیح بین ۱ تا ۱۰ است. category یکی از مقادیر tech, economy, sport, world, social, culture, science, other است. اگر متن تبلیغ/اسپم/فروشگاه/فروش اشتراک یا کد تخفیف است isAd را true و اگر بی‌ربط مانند دانستنی‌های علمی کتاب‌درسی، سیاست آمریکا/کنترل اسلحه یا تیزر مبهم بدون لینک و جزئیات فنی است isOffTopic را true قرار بده)`;
 
-          const remainingMs = Math.min(10000, Math.max(3000, timeBudgetMs - (Date.now() - scanStartMs) - 2000));
+          const reserveMs = timeBudgetMs <= 5000 ? 300 : 2000;
+          const remainingMs = Math.min(10000, Math.max(1000, timeBudgetMs - (Date.now() - scanStartMs) - reserveMs));
           const aiRes = await withTimeout(
             generateNewsRewrite({
               systemPrompt: bulletinSystemPrompt,
@@ -601,7 +603,7 @@ export async function runScanForUser(userId, chatId = null, options = {}) {
               preferredModel: user.preferredModel || 'gemini-3.1-flash-lite',
               userId: userId,
               routingPolicy: user.routingPolicy || 'fallback',
-              deadlineMs: scanStartMs + timeBudgetMs - 2000,
+              deadlineMs: scanStartMs + timeBudgetMs - reserveMs,
             }),
             remainingMs,
             null

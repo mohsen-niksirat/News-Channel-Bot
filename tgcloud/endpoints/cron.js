@@ -194,7 +194,7 @@ export default async function (input, ctx) {
         // Tuned to fit comfortably under tgcloud's strict 3,000ms wall-clock execution limit
         const scanMaxSources = input?.maxSources !== undefined ? parseInt(input.maxSources, 10) : 2;
         const scanMaxItems = input?.maxItems !== undefined ? parseInt(input.maxItems, 10) : 1;
-        const scanTimeBudgetMs = input?.timeBudgetMs !== undefined ? parseInt(input.timeBudgetMs, 10) : 2600;
+        const scanTimeBudgetMs = input?.timeBudgetMs !== undefined ? parseInt(input.timeBudgetMs, 10) : 2800;
         console.log(`cron: calling runScanForUser for ${u.tgId} (insideWindow=${insideWindow}, isQuiet=${isQuiet}, draftOnly=${draftOnly}, flushedDrafts=${flushedDrafts}, morningDigestSent=${morningDigestSent}, maxSources=${scanMaxSources}, maxItems=${scanMaxItems}, timeBudgetMs=${scanTimeBudgetMs})`);
         await runScanForUser(u.tgId, null, { draftOnly, skipDraftFlush: true, maxSources: scanMaxSources, maxItems: scanMaxItems, timeBudgetMs: scanTimeBudgetMs });
         console.log('cron: finished runScanForUser for', u.tgId);
