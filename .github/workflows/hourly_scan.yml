@@ -1,9 +1,8 @@
 name: Hourly News Scan & Publish
 
 on:
-  schedule:
-    # Runs every 30 minutes at minutes 10 and 40 (less throttled by GitHub Actions than 20-min crons)
-    - cron: '10,40 * * * *'
+  # Scheduled scanning now runs via Cloudflare Worker (newsstudio-cron) every 20 min,
+  # bypassing tgcloud's 3s wall timer. Keep workflow_dispatch for manual runs.
   workflow_dispatch: # Allows manual one-click trigger from GitHub Actions tab
 
 jobs:
