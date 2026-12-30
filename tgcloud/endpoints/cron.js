@@ -5,18 +5,78 @@ import { runScanForUser } from 'lib/scanner';
 import { isInsideScheduleWindow, isQuietNightHours, parseScheduleWindows, getTehranTime, getTehranOvernightWindowSec } from 'lib/schedule';
 import { shouldPublishDailyDigestNow, sendDailyDigestForUser, hasDailyDigestPublishedToday } from 'lib/digest';
 import { runNightlyKeyHealthCheck } from 'lib/health_check';
-import { getDraftPosts, markPostPublished, getTodayPublishedStats, getUserSources, updateSourceLastScanned, getRecentPosts, getAiKeys, getCustomProviders, saveDraftPost, saveRejectedPostHash, addSource, updateUser, DEFAULT_GLOBAL_SOURCES } from 'lib/db';
+import { getDraftPosts, markPostPublished, markPostRejected, getTodayPublishedStats, getUserSources, updateSourceLastScanned, getRecentHashes, getRecentActivePosts, isPostAlreadyHarvested, getAiKeys, getCustomProviders, saveDraftPost, saveRejectedPostHash, addSource, updateUser, DEFAULT_GLOBAL_SOURCES } from 'lib/db';
 import { markKeyResult } from 'lib/ai_router';
+import { canonicalizeUrl, computeTextSimilarity } from 'lib/dedup';
 import { evaluateEditorialDecision } from 'lib/editorial';
 import { buildMiniAppUrl } from 'lib/keyboards';
 import { sendRichPostSafe, preparePostForPublishing } from 'lib/rich_post';
 
+function extractNonTgUrlsFromHtml(html) {
+  if (!html || typeof html !== 'string') return [];
+  const out = [];
+  for (const m of html.matchAll(/href=["'](https?:\/\/[^"']+)["']/gi)) {
+    const u = m[1];
+    if (!/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me|telegram\.org)\//i.test(u)) {
+      const c = canonicalizeUrl(u);
+      if (c && !out.includes(c)) out.push(c);
+    }
+  }
+  return out;
+}
+
+function isDuplicateAgainstActivePosts(candidate, activePosts, threshold = 0.42) {
+  if (!candidate || !Array.isArray(activePosts) || activePosts.length === 0) return null;
+  const candUrls = new Set();
+  for (const u of [candidate.sourceUrl, candidate.url, candidate.resourceUrl]) {
+    const c = canonicalizeUrl(u || '');
+    if (c && !/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me)\//i.test(c)) {
+      candUrls.add(c);
+    }
+  }
+  const candTitles = [candidate.originalTitle, candidate.title, candidate.aiTitle].filter(Boolean);
+
+  for (const p of activePosts) {
+    if (!p) continue;
+    // 1. Canonical sourceUrl match (exact same article URL or Telegram post URL)
+    const pSrcCanon = canonicalizeUrl(p.sourceUrl || '');
+    if (pSrcCanon && candidate.sourceUrl && pSrcCanon === canonicalizeUrl(candidate.sourceUrl)) {
+      return `dup_source_url:#${p.id}`;
+    }
+    // 2. Canonical non-Telegram resourceUrl match (catches same DeepMind/blog URL across reposts & feeds!)
+    if (candUrls.size > 0) {
+      if (pSrcCanon && candUrls.has(pSrcCanon)) {
+        return `dup_url:#${p.id}`;
+      }
+      for (const hUrl of extractNonTgUrlsFromHtml(p.formattedHtml)) {
+        if (candUrls.has(hUrl)) {
+          return `dup_resource_url:#${p.id}`;
+        }
+      }
+    }
+    // 3. Fuzzy title similarity (Persian+English normalized word+trigram Jaccard)
+    const pTitles = [p.originalTitle, p.aiTitle].filter(Boolean);
+    for (const ct of candTitles) {
+      for (const pt of pTitles) {
+        if (ct.trim().length < 15 || pt.trim().length < 15) {
+          if (ct.trim().toLowerCase() === pt.trim().toLowerCase()) return `dup_title:#${p.id}`;
+          continue;
+        }
+        if (computeTextSimilarity(ct, pt) >= threshold) {
+          return `dup_title:#${p.id}`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export default async function (input, ctx) {
   console.log('cron: started with input', JSON.stringify(input));
-  // Ultra-fast Worker RPC #1: return user state, stale sources, keys, and recent posts (<100ms)
+  // Ultra-fast Worker RPC #1: return user state, stale sources, keys, and clean 14-day/30-day dedup snapshot (<150ms)
   if (input?.mode === 'prepare_scan') {
     const targetUserId = input?.userId ? parseInt(input.userId, 10) : null;
-    const maxSources = input?.maxSources ? parseInt(input.maxSources, 10) : 6;
+    const maxSources = input?.maxSources !== undefined ? parseInt(input.maxSources, 10) : 6;
     const allUsers = await db.select().from(users).all();
     const candidates = allUsers.filter(
       (u) => (!targetUserId || u.tgId === targetUserId) && u.channelId && (u.autoPublish || u.scheduleWindows)
@@ -46,12 +106,32 @@ export default async function (input, ctx) {
         await updateSourceLastScanned(s.id, nowSec);
       }
 
-      const [keys, customProviders, recentPosts, todayStats] = await Promise.all([
+      const [keys, customProviders, hashRows, activePosts, todayStats] = await Promise.all([
         getAiKeys(u.tgId),
         getCustomProviders(u.tgId),
-        getRecentPosts(u.tgId, 48, 80),
+        getRecentHashes(u.tgId, 14, 500),
+        getRecentActivePosts(u.tgId, 30, 200),
         getTodayPublishedStats(u.tgId),
       ]);
+
+      // Auto-recover expired cooldown keys so the Worker prioritizes healthy keys immediately
+      for (const k of keys) {
+        if (k.status === 'cooldown' && k.cooldownUntil && k.cooldownUntil <= nowSec) {
+          await markKeyResult(k.id, true, 200).catch(() => {});
+          k.status = 'active';
+          k.cooldownUntil = 0;
+        }
+      }
+
+      // Collect canonical non-Telegram URLs (both sourceUrl and resourceUrl inside formattedHtml) across 30 days
+      const recentUrlSet = new Set();
+      for (const p of activePosts) {
+        const srcC = canonicalizeUrl(p.sourceUrl || '');
+        if (srcC) recentUrlSet.add(srcC);
+        for (const hUrl of extractNonTgUrlsFromHtml(p.formattedHtml)) {
+          recentUrlSet.add(hUrl);
+        }
+      }
 
       payload.push({
         user: {
@@ -86,6 +166,7 @@ export default async function (input, ctx) {
           apiKey: k.apiKey,
           baseUrl: k.baseUrl || null,
           status: k.status,
+          cooldownUntil: k.cooldownUntil || 0,
           sortOrder: k.sortOrder || 0,
         })),
         customProviders: customProviders.map((cp) => ({
@@ -93,13 +174,15 @@ export default async function (input, ctx) {
           baseUrl: cp.baseUrl,
           defaultModel: cp.defaultModel,
         })),
-        recentHashes: recentPosts.map((p) => p.originalHash),
-        recentTitles: recentPosts.slice(0, 40).map((p) => ({
+        recentHashes: hashRows.map((h) => h.originalHash).filter(Boolean),
+        recentUrls: Array.from(recentUrlSet).slice(0, 500),
+        recentTitles: activePosts.slice(0, 200).map((p) => ({
           originalTitle: p.originalTitle || '',
           aiTitle: p.aiTitle || '',
           sourceUrl: p.sourceUrl || '',
         })),
         todayStats,
+        nowSec,
       });
     }
 
@@ -115,7 +198,7 @@ export default async function (input, ctx) {
     return { ok: true, mode: 'mark_key_result' };
   }
 
-  // Ultra-fast Worker RPC #3: save & optionally publish one rewritten item (<300ms)
+  // Ultra-fast Worker RPC #3: save & optionally publish one rewritten item with HARD server-side dedup (<300ms)
   if (input?.mode === 'publish_item') {
     const { userId, item, draftOnly = false } = input;
     if (!userId || !item || !item.originalHash) {
@@ -126,6 +209,29 @@ export default async function (input, ctx) {
     if (!u) return { ok: false, error: 'User not found' };
 
     if (item.rejected) {
+      const already = await isPostAlreadyHarvested(u.tgId, item.originalHash);
+      if (!already) {
+        await saveRejectedPostHash({
+          userId: u.tgId,
+          sourceName: item.sourceName,
+          sourceUrl: item.sourceUrl,
+          originalTitle: item.originalTitle || item.aiTitle || '',
+          originalHash: item.originalHash,
+          category: item.category || 'tech',
+        }).catch(() => {});
+      }
+      return { ok: true, status: 'rejected' };
+    }
+
+    // HARD SERVER-SIDE DEDUP GUARD #1: exact all-time originalHash check
+    if (await isPostAlreadyHarvested(u.tgId, item.originalHash)) {
+      return { ok: true, status: 'duplicate', reason: 'hash_exists' };
+    }
+
+    // HARD SERVER-SIDE DEDUP GUARD #2: 30-day canonical sourceUrl, resourceUrl & fuzzy Persian/English title check
+    const activePosts = await getRecentActivePosts(u.tgId, 30, 250);
+    const dupReason = isDuplicateAgainstActivePosts(item, activePosts, 0.42);
+    if (dupReason) {
       await saveRejectedPostHash({
         userId: u.tgId,
         sourceName: item.sourceName,
@@ -134,7 +240,7 @@ export default async function (input, ctx) {
         originalHash: item.originalHash,
         category: item.category || 'tech',
       }).catch(() => {});
-      return { ok: true, status: 'rejected' };
+      return { ok: true, status: 'duplicate', reason: dupReason };
     }
 
     const formattedHtml = preparePostForPublishing({
@@ -185,7 +291,7 @@ export default async function (input, ctx) {
         nowSec: Math.floor(Date.now() / 1000),
       });
       if (!decision.shouldPublish) {
-        return { ok: true, status: 'draft_gated', reason: decision.reason, id: saved.id };
+        return { ok: true, status: 'draft_gated', reason: decision.reason, id: saved.id, score: decision.compositeScore, required: decision.requiredScore };
       }
       const sent = await sendRichPostSafe({
         chatId: u.channelId,
@@ -204,6 +310,105 @@ export default async function (input, ctx) {
     }
 
     return { ok: true, status: 'draft', id: saved.id };
+  }
+
+  // Ultra-fast Worker RPC #4: flush 1 eligible queued draft during quiet daytime gaps to keep hourly cadence steady
+  if (input?.mode === 'flush_draft') {
+    const targetUserId = input?.userId ? parseInt(input.userId, 10) : null;
+    if (!targetUserId) return { ok: false, error: 'Missing userId' };
+    const allUsers = await db.select().from(users).all();
+    const u = allUsers.find((row) => row.tgId === targetUserId);
+    if (!u || !u.autoPublish || !u.channelId) return { ok: true, status: 'skipped' };
+
+    const nowDate = new Date();
+    const nowSec = Math.floor(nowDate.getTime() / 1000);
+    const hasCustomSchedule = Boolean(parseScheduleWindows(u.scheduleWindows));
+    if (!isInsideScheduleWindow(u.scheduleWindows, nowDate, 20) || (!hasCustomSchedule && isQuietNightHours(nowDate))) {
+      return { ok: true, status: 'quiet_hours' };
+    }
+
+    const digestPublishedToday = await hasDailyDigestPublishedToday(u.tgId, nowDate);
+    const overnightWin = getTehranOvernightWindowSec(nowDate);
+    const pendingDrafts = await getDraftPosts(u.tgId, 20);
+    const recentPublished = (await getRecentActivePosts(u.tgId, 30, 200)).filter((p) => p.status === 'published');
+    const todayStats = await getTodayPublishedStats(u.tgId);
+
+    for (const draft of pendingDrafts) {
+      // Skip drafts older than 48h so stale news never leaks out later
+      if ((draft.createdAt || 0) < nowSec - 48 * 3600) {
+        await markPostRejected(draft.id).catch(() => {});
+        continue;
+      }
+      // Keep today's 01:00–07:00 drafts for morning digest if digest hasn't run yet
+      if (!digestPublishedToday && (draft.createdAt || 0) >= overnightWin.startSec && (draft.createdAt || 0) < overnightWin.endSec) {
+        continue;
+      }
+      // Reject duplicate draft if already published!
+      const dupReason = isDuplicateAgainstActivePosts(
+        { sourceUrl: draft.sourceUrl, originalTitle: draft.originalTitle, aiTitle: draft.aiTitle },
+        recentPublished,
+        0.42
+      );
+      if (dupReason) {
+        await markPostRejected(draft.id).catch(() => {});
+        continue;
+      }
+      const decision = evaluateEditorialDecision({
+        item: draft,
+        importance: draft.importance,
+        viralScore: null,
+        todayStats,
+        user: u,
+        nowSec,
+      });
+      if (!decision.shouldPublish) {
+        if (decision.reason === 'min_spacing' || decision.reason === 'daily_cap_reached') {
+          return { ok: true, status: 'deferred', reason: decision.reason };
+        }
+        continue;
+      }
+      const postHtml = draft.formattedHtml || preparePostForPublishing({ post: draft, user: u });
+      const sent = await sendRichPostSafe({
+        chatId: u.channelId,
+        postHtml,
+        imageUrl: draft.imageUrl,
+        mediaUrls: draft.mediaUrls,
+        videoUrl: draft.videoUrl,
+        buttons: null,
+        disableWebPagePreview: true,
+        disableNotification: (draft.importance || 3) < 5,
+      });
+      if (sent && sent.message_id) {
+        await markPostPublished(draft.id, sent.message_id);
+        return { ok: true, status: 'flushed', id: draft.id, messageId: sent.message_id };
+      }
+    }
+    return { ok: true, status: 'no_eligible_draft' };
+  }
+
+  // One-time cleanup: reject duplicate/stale pending drafts so they can never be published again
+  if (input?.mode === 'dedup_cleanup') {
+    const targetUserId = input?.userId ? parseInt(input.userId, 10) : 65807806;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const pendingDrafts = await getDraftPosts(targetUserId, 100);
+    const recentPublished = (await getRecentActivePosts(targetUserId, 30, 250)).filter((p) => p.status === 'published');
+    let rejectedCount = 0;
+    const kept = [];
+    for (const draft of pendingDrafts) {
+      const isOld = (draft.createdAt || 0) < nowSec - 48 * 3600;
+      const isDup = isDuplicateAgainstActivePosts(
+        { sourceUrl: draft.sourceUrl, originalTitle: draft.originalTitle, aiTitle: draft.aiTitle },
+        [...recentPublished, ...kept],
+        0.42
+      );
+      if (isOld || isDup) {
+        await markPostRejected(draft.id).catch(() => {});
+        rejectedCount++;
+      } else {
+        kept.push(draft);
+      }
+    }
+    return { ok: true, mode: 'dedup_cleanup', scannedDrafts: pendingDrafts.length, rejectedCount, remainingDrafts: kept.length };
   }
 
   if (input?.mode === 'reset_menu_button') {

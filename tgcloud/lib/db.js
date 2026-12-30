@@ -606,6 +606,55 @@ export async function getRecentPosts(userId, hours = 48, limit = 100) {
     .all();
 }
 
+export async function getRecentHashes(userId, days = 14, limit = 500) {
+  const u = await getUser(userId);
+  const targetId = u ? u.id : userId;
+  const since = Math.floor(Date.now() / 1000) - Math.max(1, Number(days) || 14) * 86400;
+  return await db
+    .select({
+      originalHash: posts.originalHash,
+    })
+    .from(posts)
+    .where(
+      and(
+        or(eq(posts.userId, userId), eq(posts.userId, targetId)),
+        gte(posts.createdAt, since)
+      )
+    )
+    .orderBy(desc(posts.id))
+    .limit(limit)
+    .all();
+}
+
+export async function getRecentActivePosts(userId, days = 30, limit = 250) {
+  const u = await getUser(userId);
+  const targetId = u ? u.id : userId;
+  const since = Math.floor(Date.now() / 1000) - Math.max(1, Number(days) || 30) * 86400;
+  const rows = await db
+    .select({
+      id: posts.id,
+      originalHash: posts.originalHash,
+      sourceName: posts.sourceName,
+      sourceUrl: posts.sourceUrl,
+      originalTitle: posts.originalTitle,
+      aiTitle: posts.aiTitle,
+      formattedHtml: posts.formattedHtml,
+      status: posts.status,
+      createdAt: posts.createdAt,
+    })
+    .from(posts)
+    .where(
+      and(
+        or(eq(posts.userId, userId), eq(posts.userId, targetId)),
+        gte(posts.createdAt, since)
+      )
+    )
+    .orderBy(desc(posts.id))
+    .limit(limit * 2)
+    .all();
+  return rows.filter((r) => r.status !== 'rejected' && r.sourceName !== 'newspaper').slice(0, limit);
+}
+
 export async function getTodayPublishedStats(userId, nowSec = Math.floor(Date.now() / 1000)) {
   const u = await getUser(userId);
   const targetId = u ? u.id : userId;

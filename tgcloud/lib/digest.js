@@ -7,6 +7,7 @@ import { eq, and, or, gte } from 'sdk/db';
 import { posts } from 'schema';
 import { getUser, markPostPublished } from 'lib/db';
 import { buildBulletinPost, sendRichPostSafe, escHtml } from 'lib/rich_post';
+import { canonicalizeUrl, computeTextSimilarity } from 'lib/dedup';
 import { getTehranTime, getTehranOvernightWindowSec, isInsideScheduleWindow, parseScheduleWindows } from 'lib/schedule';
 import { mainMenuKeyboard } from 'lib/keyboards';
 
@@ -98,9 +99,29 @@ export async function getTopDigestPostsForUser(userId, limit = 8, sinceTimestamp
       !(p.originalHash || '').startsWith('digest_')
   );
 
+  const dedupeDigestItems = (list) => {
+    const out = [];
+    const seenUrls = new Set();
+    for (const p of list) {
+      const cUrl = canonicalizeUrl(p.sourceUrl || '');
+      if (cUrl && !cUrl.includes('t.me/') && seenUrls.has(cUrl)) continue;
+      const isDupTitle = out.some((prev) => {
+        const a = (p.aiTitle || p.originalTitle || '').trim();
+        const b = (prev.aiTitle || prev.originalTitle || '').trim();
+        if (a.length < 18 || b.length < 18) return a && b && a.toLowerCase() === b.toLowerCase();
+        return computeTextSimilarity(a, b) >= 0.55;
+      });
+      if (isDupTitle) continue;
+      if (cUrl && !cUrl.includes('t.me/')) seenUrls.add(cUrl);
+      out.push(p);
+      if (out.length >= limit) break;
+    }
+    return out;
+  };
+
   // If explicit sinceTimestamp was passed, return top posts since that timestamp directly
   if (sinceTimestamp !== null) {
-    return validPosts.sort(sortByImportanceThenRecency).slice(0, limit);
+    return dedupeDigestItems(validPosts.sort(sortByImportanceThenRecency));
   }
 
   // Prioritize today's overnight window (01:00 <= createdAt < 07:00 Asia/Tehran)
@@ -109,7 +130,8 @@ export async function getTopDigestPostsForUser(userId, limit = 8, sinceTimestamp
   );
 
   if (overnightPosts.length >= 2) {
-    return overnightPosts.sort(sortByImportanceThenRecency).slice(0, limit);
+    const dedupedOvernight = dedupeDigestItems(overnightPosts.sort(sortByImportanceThenRecency));
+    if (dedupedOvernight.length >= 2) return dedupedOvernight;
   }
 
   // Graceful fallback when fewer than 2 overnight items exist: include any overnight items + top posts from last 12 hours
@@ -122,7 +144,7 @@ export async function getTopDigestPostsForUser(userId, limit = 8, sinceTimestamp
     merged.push(p);
   }
 
-  return merged.sort(sortByImportanceThenRecency).slice(0, limit);
+  return dedupeDigestItems(merged.sort(sortByImportanceThenRecency));
 }
 
 /**
